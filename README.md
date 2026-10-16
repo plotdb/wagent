@@ -145,6 +145,51 @@ sandbox ( `client/block/sandbox/index.html` ): `choose`, `refresh`, `empty`, `fa
 `data.strings` keys are flat ( `'verb.write_file'` ). The snapshot report the agent reads is English
 regardless.
 
+## Theming
+
+The default chat view ( `client/block/chat/index.html` ) and sandbox view take their colours, radii and
+font sizes from CSS custom properties. Set them on any ancestor of the block — custom properties inherit
+through the DOM, so csscope's scoping doesn't get in the way:
+
+    .my-chat-panel { --wagent-accent: #ff5a5f; --wagent-radius: 999px; --wagent-font-size: 14px; }
+
+With none set, the look is exactly that of 0.8.0 ( `test/theme.mjs` compares computed styles ). Some
+variables are used in several places with different defaults ( e.g. `--wagent-muted` ); setting one makes
+them all the same value.
+
+| variable | used for | default |
+|---|---|---|
+| `--wagent-accent` | send button, user bubble, links, status dot, queued text | `#2b6cb0` |
+| `--wagent-accent-text` | text on accent ( send button, user bubble ) | `#fff` |
+| `--wagent-accent-disabled` | disabled send button | `#aaa` |
+| `--wagent-bg-user` / `--wagent-text-user` | user bubble ( override the accent just there ) | accent / accent-text |
+| `--wagent-bg-assistant` / `--wagent-text` | assistant bubble | `#f0f0ec` / `#222` |
+| `--wagent-bg-error` / `--wagent-error` | error and fix-offer bubbles, error dot | `#fdecea` / `#b3261e` |
+| `--wagent-radius` | send button, textarea, sandbox select / button | `6px` |
+| `--wagent-radius-bubble` | message bubbles | `10px` |
+| `--wagent-font-size` | messages, textarea / send button | `13.5px` / `14px` |
+| `--wagent-mono` | event lines, status line, inline code | `Menlo, monospace` |
+| `--wagent-muted` | secondary text: auto-fix label, provider, events, status line, sandbox empty note | `#888` / `#999` / `#777` |
+| `--wagent-border` | header / input / status separators, sandbox stage border | `#eee` / `#f3f3f3` / `#e2e2de` |
+| `--wagent-input-border` | textarea, model menu, sandbox select / button | `#ccc` / `#ddd` |
+| `--wagent-bg` | model menu, sandbox select / button / stage | `#fff` |
+
+The `rc-*` class names are internal and may change. For your own rules, give the block a class of
+yours with `data.className` ( chat and sandbox ) and style from there.
+
+### Which controls the chat shows
+
+`data.ui` turns parts of the chat header off ( all `true` by default ):
+
+    data: {ui: {title: true, autoFix: false, model: false, provider: false}, className: 'my-chat'}
+
+ - `title` - the block name / "New block"
+ - `autoFix` - the auto-fix checkbox. Only the control is hidden: auto-fix still follows `data.autoFix`
+ - `model` - the model menu ( shown when `data.models` is given )
+ - `provider` - the provider / model text ( or the "no API key" note )
+
+Hidden means the `hidden` attribute, set by the block. With all four off, the header is hidden too.
+
 ## Chat message formatting
 
 The chat base block renders the model's text as markdown by default. A view layer calls

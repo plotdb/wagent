@@ -1,5 +1,19 @@
 # Change Logs
 
+## v0.8.1
+
+ - features:
+   - 主題:chat / sandbox 預設外觀的顏色、圓角、字級改用 CSS 變數 ( `--wagent-accent`、`--wagent-radius`、
+     `--wagent-font-size` 等, 表見 README「Theming」 );host 設在任一祖先元素上即可 ( 自訂屬性沿 DOM 繼承, 穿過 csscope )。
+     沒設時外觀與 0.8.0 相同
+   - chat 的 `data.ui = {title, autoFix, model, provider}`:`false` 就不顯示那個控制項 ( 預設全開 );只管顯示、不改行為 ——
+     藏起自動修正的開關, 自動修正仍照 `data.autoFix`。全部關掉時 header 一起藏
+   - chat / sandbox 的 `data.className`:加在根元素上的 class, host 寫樣式不必依賴內部的 `rc-*` 名稱
+ - tweaks:
+   - `test/theme.mjs`:以 playwright + 真的 block 驗沒設變數時計算樣式與 v0.8.0 相同、祖先的變數生效、`data.ui`
+     ( 沒有 chromium 就略過 )
+
+
 ## v0.8.0
 
  - features:
