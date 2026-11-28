@@ -10,10 +10,11 @@
     /* :scope 會被 csscope 換成 scope root 本身的 selector */
     :scope { display: flex; flex-direction: column; height: 100%; }
     .rc-sandbox-bar { display: flex; gap: 8px; margin-bottom: 12px; }
-    .rc-sandbox-bar select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; background: #fff; }
-    .rc-sandbox-bar button { padding: 6px 12px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; }
-    .rc-sandbox-stage { flex: 1; background: #fff; border: 1px solid #e2e2de; border-radius: 8px; min-height: 440px; padding: 16px; }
-    .rc-sandbox-empty { color: #999; font-size: 14px; text-align: center; padding-top: 180px; }
+    /* 主題變數同 chat/index.html ( 見 README「Theming」 ) */
+    .rc-sandbox-bar select { padding: 6px 8px; border: 1px solid var(--wagent-input-border, #ccc); border-radius: var(--wagent-radius, 6px); font-size: 13px; background: var(--wagent-bg, #fff); }
+    .rc-sandbox-bar button { padding: 6px 12px; border: 1px solid var(--wagent-input-border, #ccc); border-radius: var(--wagent-radius, 6px); background: var(--wagent-bg, #fff); cursor: pointer; }
+    .rc-sandbox-stage { flex: 1; background: var(--wagent-bg, #fff); border: 1px solid var(--wagent-border, #e2e2de); border-radius: 8px; min-height: 440px; padding: 16px; }
+    .rc-sandbox-empty { color: var(--wagent-muted, #999); font-size: 14px; text-align: center; padding-top: 180px; }
   </style>
   <!-- sandbox 預設視覺層: extend sandbox-base。用戶可 extend sandbox-base 自訂視覺。 -->
   <script type="@plotdb/block">
@@ -37,6 +38,9 @@
       },
       init: function(opt) {
         var root = opt.root;
+        // data.className: 加在根元素上的 class ( 同 chat/index.html )
+        var cfg = opt.data || {};
+        if(cfg.className) { String(cfg.className).split(/\s+/).filter(Boolean).forEach(function(c) { root.classList.add(c); }); }
         var base = this.base = opt.parent.interface();
         var select = root.querySelector('select');
         var refreshBtn = root.querySelector('button');
