@@ -1,5 +1,59 @@
 # Change Logs
 
+## v0.10.0
+
+ - features:
+   - openai 預設 model 改成 `gpt-6.2-sol` ( 原本 `gpt-5`;OpenAI 2026-12-11 下線 gpt-5 / gpt-5-mini, 給的替代是 sol 這一級 )。
+     sol 走 responses ( 見 0.9.0 )。runtime 的 openai provider 沒給 model 時的備援值同步改,
+     沒給 `endpoints` 時用內建的那份 ( sol 走 responses );worker 一律照 `/provider` 給的 ( 沒列就是 `{}` )
+   - openai 預設白名單拿掉 `gpt-5`、`gpt-5-mini`、`gpt-4.1` ( 2027-01-14 下線 ), 剩 sol / terra / luna;
+     還要用就自己加進 `models`。**沒設 model 的 openai 掛載點, 預設 model 會從 gpt-5 換成 sol**
+ - fixes:
+   - chat completions 串流一律補 `stream_options.include_usage`, 不再只在掛載點有設 `usage` 時才補 ——
+     沒設的話前端進度 ( progress 的 outTokens / inTokens ) 只剩估計值
+
+## v0.9.0
+
+ - features:
+   - openai 的 `/v1/responses`:`gpt-6.2-sol` 帶 tools 在 chat completions 一定 400, 改走 responses, agent loop
+     跑得起來。哪些 model 走 responses 由掛載點決定 ( `wagent({endpoints: {openai: {'<model>': 'responses' | null}}})`,
+     內建 sol ), `/provider` 回報 `providers.openai.endpoints`, runtime 照它組請求
+   - proxy:`/llm/openai/responses` 轉到 responses 的上游, key、白名單、rate limit、記帳、budget 同一套;
+     meter 認得 `response.completed` / `response.incomplete` 的 usage 與各種 delta
+   - 歷史仍存 chat completions 的格式 ( `format: 'openai'` ), 每次呼叫才轉成 input items、回應轉回來 ——
+     換模型、轉 anthropic、壓縮、對話保存都不變。加密的推理存在 assistant message 的 `reasoning`,
+     只送回給同一個 model;走 chat completions 與轉 anthropic 時拿掉
+   - openai 預設白名單加上 `gpt-6.2-sol`
+ - tweaks:
+   - `test/responses.mjs`
+
+## v0.8.2
+
+ - features:
+   - proxy 的 `toolParams`:帶 tools 的呼叫補上個別 model 要的參數 ( body 已經有的不蓋 )。內建
+     `gpt-6.1-terra` / `gpt-6-luna` 送 `reasoning_effort: 'none'` —— 它們在 chat completions 預設開推理,
+     帶 tools 就 400;不帶 tools 的單發呼叫原樣送。掛載點 `wagent({toolParams: {openai: {'<model>': {...} | null}}})`
+     逐個 model 取代內建
+   - openai 預設白名單加上 `gpt-6.1-terra`、`gpt-6-luna`。`gpt-6.2-sol` 不加:它在 chat completions
+     不收 `'none'`, 帶 tools 一定 400, agent loop 跑不起來 ( 單發要用就自己加進 `models` )
+ - tweaks:
+   - README:不跑 agent loop 的單發用法 ( 直接打 `<mount>/llm/<provider>` )
+   - `test/tool-params.mjs`
+
+## v0.8.1
+
+ - features:
+   - 主題:chat / sandbox 預設外觀的顏色、圓角、字級改用 CSS 變數 ( `--wagent-accent`、`--wagent-radius`、
+     `--wagent-font-size` 等, 表見 README「Theming」 );host 設在任一祖先元素上即可 ( 自訂屬性沿 DOM 繼承, 穿過 csscope )。
+     沒設時外觀與 0.8.0 相同
+   - chat 的 `data.ui = {title, autoFix, model, provider}`:`false` 就不顯示那個控制項 ( 預設全開 );只管顯示、不改行為 ——
+     藏起自動修正的開關, 自動修正仍照 `data.autoFix`。全部關掉時 header 一起藏
+   - chat / sandbox 的 `data.className`:加在根元素上的 class, host 寫樣式不必依賴內部的 `rc-*` 名稱
+ - tweaks:
+   - `test/theme.mjs`:以 playwright + 真的 block 驗沒設變數時計算樣式與 v0.8.0 相同、祖先的變數生效、`data.ui`
+     ( 沒有 chromium 就略過 )
+
+
 ## v0.8.0
 
  - features:

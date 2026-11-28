@@ -29,7 +29,7 @@ Backend - mount the router wherever you like:
 
 options: `purpose` ( domain prompt ), `preset` ( `block` default / `plain` ), `lang` ( `zh` default / `en`,
 see Language below ), `log`,
-`provider`, `model`, `models`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
+`provider`, `model`, `models`, `endpoints`, `toolParams`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
 LLM keys come from env: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Which model to use is
 per mount ( below ); `LLM_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL` are the fallback.
 
@@ -145,6 +145,51 @@ sandbox ( `client/block/sandbox/index.html` ): `choose`, `refresh`, `empty`, `fa
 `data.strings` keys are flat ( `'verb.write_file'` ). The snapshot report the agent reads is English
 regardless.
 
+## Theming
+
+The default chat view ( `client/block/chat/index.html` ) and sandbox view take their colours, radii and
+font sizes from CSS custom properties. Set them on any ancestor of the block — custom properties inherit
+through the DOM, so csscope's scoping doesn't get in the way:
+
+    .my-chat-panel { --wagent-accent: #ff5a5f; --wagent-radius: 999px; --wagent-font-size: 14px; }
+
+With none set, the look is exactly that of 0.8.0 ( `test/theme.mjs` compares computed styles ). Some
+variables are used in several places with different defaults ( e.g. `--wagent-muted` ); setting one makes
+them all the same value.
+
+| variable | used for | default |
+|---|---|---|
+| `--wagent-accent` | send button, user bubble, links, status dot, queued text | `#2b6cb0` |
+| `--wagent-accent-text` | text on accent ( send button, user bubble ) | `#fff` |
+| `--wagent-accent-disabled` | disabled send button | `#aaa` |
+| `--wagent-bg-user` / `--wagent-text-user` | user bubble ( override the accent just there ) | accent / accent-text |
+| `--wagent-bg-assistant` / `--wagent-text` | assistant bubble | `#f0f0ec` / `#222` |
+| `--wagent-bg-error` / `--wagent-error` | error and fix-offer bubbles, error dot | `#fdecea` / `#b3261e` |
+| `--wagent-radius` | send button, textarea, sandbox select / button | `6px` |
+| `--wagent-radius-bubble` | message bubbles | `10px` |
+| `--wagent-font-size` | messages, textarea / send button | `13.5px` / `14px` |
+| `--wagent-mono` | event lines, status line, inline code | `Menlo, monospace` |
+| `--wagent-muted` | secondary text: auto-fix label, provider, events, status line, sandbox empty note | `#888` / `#999` / `#777` |
+| `--wagent-border` | header / input / status separators, sandbox stage border | `#eee` / `#f3f3f3` / `#e2e2de` |
+| `--wagent-input-border` | textarea, model menu, sandbox select / button | `#ccc` / `#ddd` |
+| `--wagent-bg` | model menu, sandbox select / button / stage | `#fff` |
+
+The `rc-*` class names are internal and may change. For your own rules, give the block a class of
+yours with `data.className` ( chat and sandbox ) and style from there.
+
+### Which controls the chat shows
+
+`data.ui` turns parts of the chat header off ( all `true` by default ):
+
+    data: {ui: {title: true, autoFix: false, model: false, provider: false}, className: 'my-chat'}
+
+ - `title` - the block name / "New block"
+ - `autoFix` - the auto-fix checkbox. Only the control is hidden: auto-fix still follows `data.autoFix`
+ - `model` - the model menu ( shown when `data.models` is given )
+ - `provider` - the provider / model text ( or the "no API key" note )
+
+Hidden means the `hidden` attribute, set by the block. With all four off, the header is hidden too.
+
 ## Chat message formatting
 
 The chat base block renders the model's text as markdown by default. A view layer calls
@@ -212,14 +257,75 @@ Each mount decides which models its frontend may use, and the default:
  - to extend instead of replace: `models: {anthropic: wagent.models.anthropic.concat(['...'])}`.
  - the proxy rejects ( 400 ) a `model` outside the mount's list, fills the default when
    the body has none, and 404s a provider the mount turned off.
- - with none of these options, behaviour is that of 0.3.0.
+ - with none of these options, behaviour is that of 0.3.0, except for the OpenAI models ( below ).
+
+Built-in OpenAI models ( 0.10.0 ): `gpt-6.2-sol` ( the default ), `gpt-6.1-terra`, `gpt-6-luna`.
+`gpt-5` / `gpt-5-mini` ( shut down by OpenAI on 2026-12-11 ) and `gpt-4.1` ( 2027-01-14 ) were
+removed; add them to `models` if you still need them before then. In our tests ( editing tasks and
+fixing a chart from its snapshot ) all three passed; `gpt-6-luna` cost about 1/15 to 1/20 of sol per
+task, so `model: {openai: 'gpt-6-luna'}` is a reasonable choice when cost matters.
+
+### Per-model parameters for tool calls
+
+Some models need extra request parameters before they accept tools. On `/v1/chat/completions`,
+`gpt-6.1-terra` and `gpt-6-luna` reason by default and refuse tools together with reasoning ( 400 ),
+so the proxy sends `reasoning_effort: 'none'` for them **when the body has tools** ( the agent loop
+always does ). Calls without tools go out unchanged and keep the model's reasoning. A field the body
+already has is never overwritten.
+
+    require('@plotdb/wagent')({
+      toolParams: {openai: {
+        'gpt-6-luna': null,                       // don't add anything for this model
+        'my-model': {reasoning_effort: 'low'}     // replaces the built-in entry for that model, if any
+      }}
+    })
+
+It is per model because the same value breaks other models: `gpt-6.2-sol` doesn't accept `'none'`
+( nor did `gpt-5` / `gpt-5-mini` ), and `gpt-4.1` rejected `reasoning_effort` altogether.
+
+`toolParams` only applies to chat completions calls ( the parameter names are its own ), not to
+models that go through `/v1/responses` ( next section ).
+
+### OpenAI's Responses API
+
+`gpt-6.2-sol` rejects tools on chat completions at every `reasoning_effort` it accepts, so it goes
+through `/v1/responses` instead. The mount decides which models do:
+
+    require('@plotdb/wagent')({
+      endpoints: {openai: {
+        'gpt-6.2-sol': null,                      // back to chat completions
+        'gpt-6.1-terra': 'responses'              // this one too ( it then keeps its reasoning )
+      }}
+    })
+
+Built in: `gpt-6.2-sol` → `responses`. `GET <mount>/provider` reports it as
+`providers.openai.endpoints = {'gpt-6.2-sol': 'responses'}` ( only when some allowed model uses
+it ), and the runtime builds that kind of request for those models. The proxy serves it at
+`<mount>/llm/openai/responses` with the same key, model list, rate limit, usage and budget.
+
+The conversation history keeps the chat completions shape either way: each call is translated to
+Responses input items and the answer back to an assistant message. Switching models, converting
+to anthropic, compacting and saving conversations work as before. Responses calls use
+`store: false`, and the model's encrypted reasoning is kept on the assistant message
+( `reasoning: {model, items}` ) and sent back to that same model only, so reasoning carries across
+tool steps. It is dropped for chat completions models and when converting to anthropic.
+
+### Single calls without the agent loop
+
+For a one-shot request ( e.g. a JSON answer ) you don't need the runtime: post the provider's own
+request body to `<mount>/llm/<provider>`. The proxy adds the key and applies the mount's model list,
+rate limit, usage and budget as for any other call:
+
+    fetch('/api/agent/llm/openai', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model: 'gpt-6.1-terra', messages: [...],
+        response_format: {type: 'json_schema', json_schema: {name: 'answer', strict: true, schema: {...}}}})})
 
 `GET <mount>/provider` - the menu for the frontend. `provider` / `model` are the
 defaults ( same fields as 0.3.0 ); `providers` lists only those with a key:
 
     {provider: 'anthropic', model: 'claude-opus-5-5',
      providers: {anthropic: {model: 'claude-opus-5-5', models: ['claude-opus-5-5', ...]},
-                 openai:    {model: 'gpt-5', models: [...]}},
+                 openai:    {model: 'gpt-6.2-sol', models: [...], endpoints: {'gpt-6.2-sol': 'responses'}}},
      lang: 'zh'}                                // the mount's language ( 0.8.0 )
 
 Switching in the middle of a conversation, from the runtime:
