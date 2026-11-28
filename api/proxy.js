@@ -3,7 +3,7 @@ const {createMeter} = require('./meter');
 const lderr = require('./lderr');
 
 // LLM proxy: 前端跑 agent loop 時, 唯一需要的後端能力 — 注入 key 後轉發, SSE 原樣 pipe。
-// 不解析、不執行 body 內容; 只做 model 白名單、rate limit 與**用量記帳**。
+// 不解析、不執行 body 內容; 只做 model 白名單、rate limit、**用量記帳**, 與帶 tools 時補上個別 model 要的參數 ( toolParams )。
 //
 // 記帳為什麼在這裡: agent loop 跑在瀏覽器, 使用者改得動也可以直接打這個 endpoint。
 // 前端的步數上限 (見 client/runtime/turn-context.js) 是 UX 護欄, 真正的執行點只能是
@@ -34,7 +34,16 @@ const PROVIDERS = {
     headers: function(key) {
       return {'content-type': 'application/json', authorization: `Bearer ${key}`};
     },
-    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1']
+    // gpt-6.2-sol 不在這裡: 它在 chat completions 帶 tools 一定 400 ( reasoning 關不掉, 不收 'none' ),
+    // agent loop 跑不起來, 放進選單就是一個按了必失敗的選項。單發 ( 不帶 tools ) 要用就自己加進 models
+    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-6.1-terra', 'gpt-6-luna'],
+    // 帶 tools 時補上的參數 ( body 已經有的不蓋 )。這兩個預設開 reasoning, 而 chat completions
+    // 不收 tools + reasoning ( 400 ), 要明講 'none' 才能用。gpt-5 系列不收 'none', gpt-4.1 不認得這個欄位,
+    // 所以只能逐個 model 列, 不能整個 provider 一起送。掛載點可用 toolParams 覆寫, 見 config()
+    toolParams: {
+      'gpt-6.1-terra': {reasoning_effort: 'none'},
+      'gpt-6-luna': {reasoning_effort: 'none'}
+    }
   }
 };
 
@@ -96,6 +105,12 @@ module.exports = function(opt) {
     if(!body.model) { body.model = cfg.model(name); }
     if(cfg.allow(name).indexOf(body.model) < 0) {
       return res.status(400).json({error: `model not allowed: ${body.model}`});
+    }
+    // 帶 tools 的呼叫補上這個 model 要的參數 ( 見 PROVIDERS 的 toolParams )。只看 tools 有沒有, 不看內容;
+    // 不帶 tools 的單發呼叫原樣送, reasoning 照上游預設
+    if(Array.isArray(body.tools) && body.tools.length) {
+      const extra = cfg.toolParams(name, body.model);
+      Object.keys(extra).forEach(function(k) { if(body[k] === undefined) { body[k] = extra[k]; } });
     }
 
     // openai 串流時預設不回 usage — 要明講。沒有這行, 走 openai 的呼叫就只剩
@@ -267,13 +282,19 @@ const ENV_MODEL = {anthropic: 'ANTHROPIC_MODEL', openai: 'OPENAI_MODEL'};
 //   provider: 預設 provider (其次 LLM_PROVIDER, 再其次第一個有 key 的)
 //   model:    預設 model。字串 = 給預設 provider; {anthropic, openai} = 各自的預設
 //             (其次 ANTHROPIC_MODEL / OPENAI_MODEL, 再其次 DEFAULT_MODEL)
+//   toolParams: {openai: {'<model>': {...}}} 帶 tools 時補上的參數, 逐個 model 取代內建的那一份;
+//             null / false = 這個 model 不補
 // 預設 model 一律在白名單內: 那是管理者選的, 被自己的白名單擋掉 (先前 env 設新模型就是這樣全滅) 沒有意義。
 function config(opt) {
   opt = opt || {};
   const models = opt.models || {};
+  const tp = opt.toolParams || {};
   if(opt.provider && !PROVIDERS[opt.provider]) { throw new Error(`unknown provider: ${opt.provider}`); }
   Object.keys(models).forEach(function(n) {
     if(!PROVIDERS[n]) { throw new Error(`unknown provider in models: ${n}`); }
+  });
+  Object.keys(tp).forEach(function(n) {
+    if(!PROVIDERS[n]) { throw new Error(`unknown provider in toolParams: ${n}`); }
   });
   const names = Object.keys(PROVIDERS);
   const enabled = function(n) {
@@ -311,7 +332,12 @@ function config(opt) {
     names.filter(available).forEach(function(n) { providers[n] = {model: model(n), models: allow(n)}; });
     return {provider: name, model: name ? model(name) : null, providers: providers};
   };
-  return {enabled: enabled, allow: allow, model: model, info: info};
+  const toolParams = function(n, m) {
+    const own = tp[n] || {};
+    const v = Object.prototype.hasOwnProperty.call(own, m) ? own[m] : (PROVIDERS[n].toolParams || {})[m];
+    return v && typeof v === 'object' ? v : {};
+  };
+  return {enabled: enabled, allow: allow, model: model, info: info, toolParams: toolParams};
 }
 
 module.exports.config = config;

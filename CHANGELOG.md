@@ -1,5 +1,18 @@
 # Change Logs
 
+## v0.8.2
+
+ - features:
+   - proxy 的 `toolParams`:帶 tools 的呼叫補上個別 model 要的參數 ( body 已經有的不蓋 )。內建
+     `gpt-6.1-terra` / `gpt-6-luna` 送 `reasoning_effort: 'none'` —— 它們在 chat completions 預設開推理,
+     帶 tools 就 400;不帶 tools 的單發呼叫原樣送。掛載點 `wagent({toolParams: {openai: {'<model>': {...} | null}}})`
+     逐個 model 取代內建
+   - openai 預設白名單加上 `gpt-6.1-terra`、`gpt-6-luna`。`gpt-6.2-sol` 不加:它在 chat completions
+     不收 `'none'`, 帶 tools 一定 400, agent loop 跑不起來 ( 單發要用就自己加進 `models` )
+ - tweaks:
+   - README:不跑 agent loop 的單發用法 ( 直接打 `<mount>/llm/<provider>` )
+   - `test/tool-params.mjs`
+
 ## v0.8.1
 
  - features:

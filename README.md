@@ -29,7 +29,7 @@ Backend - mount the router wherever you like:
 
 options: `purpose` ( domain prompt ), `preset` ( `block` default / `plain` ), `lang` ( `zh` default / `en`,
 see Language below ), `log`,
-`provider`, `model`, `models`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
+`provider`, `model`, `models`, `toolParams`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
 LLM keys come from env: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Which model to use is
 per mount ( below ); `LLM_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL` are the fallback.
 
@@ -258,6 +258,40 @@ Each mount decides which models its frontend may use, and the default:
  - the proxy rejects ( 400 ) a `model` outside the mount's list, fills the default when
    the body has none, and 404s a provider the mount turned off.
  - with none of these options, behaviour is that of 0.3.0.
+
+### Per-model parameters for tool calls
+
+Some models need extra request parameters before they accept tools. On `/v1/chat/completions`,
+`gpt-6.1-terra` and `gpt-6-luna` reason by default and refuse tools together with reasoning ( 400 ),
+so the proxy sends `reasoning_effort: 'none'` for them **when the body has tools** ( the agent loop
+always does ). Calls without tools go out unchanged and keep the model's reasoning. A field the body
+already has is never overwritten.
+
+    require('@plotdb/wagent')({
+      toolParams: {openai: {
+        'gpt-6-luna': null,                       // don't add anything for this model
+        'my-model': {reasoning_effort: 'low'}     // replaces the built-in entry for that model, if any
+      }}
+    })
+
+It is per model because the same value breaks other models: `gpt-5` / `gpt-5-mini` don't accept
+`'none'`, and `gpt-4.1` rejects `reasoning_effort` altogether.
+
+`gpt-6.2-sol` is not on the built-in list: on chat completions it rejects tools at every
+`reasoning_effort` it accepts ( `'none'` isn't one of them ), so the agent loop can't run on it.
+It works for single calls without tools ( below ) if you add it to `models`; used with the runtime
+it fails on the first turn with the upstream's 400 ( "Function tools with reasoning_effort are not
+supported ..." ) — wagent passes that error through as is.
+
+### Single calls without the agent loop
+
+For a one-shot request ( e.g. a JSON answer ) you don't need the runtime: post the provider's own
+request body to `<mount>/llm/<provider>`. The proxy adds the key and applies the mount's model list,
+rate limit, usage and budget as for any other call:
+
+    fetch('/api/agent/llm/openai', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model: 'gpt-6.2-sol', messages: [...],
+        response_format: {type: 'json_schema', json_schema: {name: 'answer', strict: true, schema: {...}}}})})
 
 `GET <mount>/provider` - the menu for the frontend. `provider` / `model` are the
 defaults ( same fields as 0.3.0 ); `providers` lists only those with a key:
