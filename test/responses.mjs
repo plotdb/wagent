@@ -58,9 +58,9 @@ console.log('\n[設定]');
   const i = proxy.config({}).info();
   ok('/provider: sol 走 responses', JSON.stringify(i.providers.openai.endpoints) === '{"gpt-6.2-sol":"responses"}', i.providers.openai);
   ok('anthropic 沒有 endpoints', !('endpoints' in i.providers.anthropic));
-  const o = proxy.config({endpoints: {openai: {'gpt-6.2-sol': null, 'gpt-5': 'responses'}}}).info();
-  ok('掛載點覆寫: null 關掉、自己加', JSON.stringify(o.providers.openai.endpoints) === '{"gpt-5":"responses"}', o.providers.openai.endpoints);
-  const n = proxy.config({models: {openai: ['gpt-5']}}).info();
+  const o = proxy.config({endpoints: {openai: {'gpt-6.2-sol': null, 'gpt-6.1-terra': 'responses'}}}).info();
+  ok('掛載點覆寫: null 關掉、自己加', JSON.stringify(o.providers.openai.endpoints) === '{"gpt-6.1-terra":"responses"}', o.providers.openai.endpoints);
+  const n = proxy.config({models: {openai: ['gpt-6-luna']}, model: {openai: 'gpt-6-luna'}}).info();
   ok('不在白名單的不列, 全部走預設時沒有 endpoints', !('endpoints' in n.providers.openai), n.providers.openai);
   let err = null;
   try { wagent({endpoints: {openai: {'gpt-5': 'nope'}}}); } catch(x) { err = x; }
@@ -108,7 +108,7 @@ console.log('\n[proxy]');
   ok('白名單照樣擋', (await post('/m/llm/openai/responses', {model: 'gpt-x', input: []})).status === 400);
   ok('不認得的 endpoint: 404', (await post('/m/llm/openai/nope', {model: 'gpt-5'})).status === 404);
   ok('anthropic 沒有 endpoint: 404', (await post('/m/llm/anthropic/responses', {model: 'claude-opus-5-5'})).status === 404);
-  r = await post('/m/llm/openai', {model: 'gpt-5', messages: []});
+  r = await post('/m/llm/openai', {model: 'gpt-6.1-terra', messages: []});
   ok('預設 url 不變', r.up && r.up.path === '/o');
   srv.close(); u.close();
 
@@ -179,6 +179,16 @@ console.log('\n[provider: 串流]');
   await t.send('四', {onDelta: () => {}});
   ok('別的 model 的推理不送', !sent4[0].body.input.some((x) => x.type === 'reasoning'));
   ok('轉成 anthropic 時推理丟掉', !JSON.stringify(toAnthropic(s.getHistory())).includes('ENC'));
+}
+
+console.log('\n[provider: 預設]');
+{
+  let sent = stubFetch([textStream('a')]);
+  await openai({system: 'sys', tools: TOOLS, runTool: () => ''}).send('x', {onDelta: () => {}});
+  ok('沒給 model / endpoints: sol 走 responses ( 同後端預設 )', /\/responses$/.test(sent[0].url) && sent[0].body.model === 'gpt-6.2-sol', sent[0].url);
+  sent = stubFetch([{choices: [{message: {role: 'assistant', content: 'ok'}, finish_reason: 'stop'}]}]);
+  await openai({system: 'sys', tools: TOOLS, model: 'gpt-6.2-sol', endpoints: {}, runTool: () => ''}).send('x');
+  ok('endpoints 明講 {} ( 掛載點關掉 ): 照它走 chat completions', !/\/responses$/.test(sent[0].url), sent[0].url);
 }
 
 console.log('\n[provider: 圖、截斷、非串流、錯誤]');

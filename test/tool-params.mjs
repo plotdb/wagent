@@ -1,7 +1,7 @@
 /*
  * 帶 tools 時補上個別 model 要的參數 ( proxy 的 toolParams )。上游是假的 (不打真的 API)。
  *  - 內建: gpt-6.1-terra / gpt-6-luna 帶 tools 時送 reasoning_effort: 'none'
- *  - 不帶 tools 的單發呼叫、其他 model ( gpt-5 不收 'none', gpt-4.1 不認得 ) 原樣送
+ *  - 不帶 tools 的單發呼叫、其他 model ( sol 不收 'none'; 先前的 gpt-5 / gpt-4.1 也不收 ) 原樣送
  *  - body 已經有的不蓋; 掛載點的 toolParams 逐個 model 取代內建, null 關掉
  *
  * 跑: node test/tool-params.mjs
@@ -36,7 +36,8 @@ const app = express();
 app.use(express.json());
 app.use('/plain', wagent({}));
 app.use('/custom', wagent({
-  toolParams: {openai: {'gpt-6-luna': null, 'gpt-5': {reasoning_effort: 'minimal'}}}
+  models: {openai: wagent.models.openai.concat(['my-model'])},
+  toolParams: {openai: {'gpt-6-luna': null, 'my-model': {reasoning_effort: 'minimal'}}}
 }));
 const srv = await new Promise((r) => { const x = app.listen(0, () => r(x)); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -61,12 +62,16 @@ console.log('\n[內建]');
   ok('terra 不帶 tools: 原樣', r.sent && !('reasoning_effort' in r.sent), r.sent);
   r = await call('/plain/llm/openai', {model: 'gpt-6.1-terra', tools: [], messages: []});
   ok('tools 是空的: 原樣', r.sent && !('reasoning_effort' in r.sent), r.sent);
-  r = await call('/plain/llm/openai', {model: 'gpt-5', tools: TOOLS, messages: []});
-  ok('gpt-5 + tools: 原樣 ( 不收 none )', r.sent && !('reasoning_effort' in r.sent), r.sent);
-  r = await call('/plain/llm/openai', {model: 'gpt-4.1', tools: TOOLS, messages: []});
-  ok('gpt-4.1 + tools: 原樣 ( 不認得 )', r.sent && !('reasoning_effort' in r.sent), r.sent);
+  r = await call('/plain/llm/openai', {model: 'gpt-6.2-sol', tools: TOOLS, messages: []});
+  ok('沒列的 model + tools: 原樣 ( sol 不收 none )', r.sent && !('reasoning_effort' in r.sent), r.sent);
+  ok('白名單拿掉 gpt-5 / gpt-5-mini / gpt-4.1 ( 下線 )', ['gpt-5', 'gpt-5-mini', 'gpt-4.1'].every((m) => !wagent.models.openai.includes(m)));
+  ok('預設 model 是 sol', proxy.config({}).model('openai') === 'gpt-6.2-sol');
   r = await call('/plain/llm/openai', {model: 'gpt-6.1-terra', tools: TOOLS, reasoning_effort: 'low', messages: []});
   ok('body 已經有的不蓋', r.sent && r.sent.reasoning_effort === 'low', r.sent);
+  r = await call('/plain/llm/openai', {model: 'gpt-6.1-terra', stream: true, messages: []});
+  ok('沒設 usage 的掛載點, 串流也補 include_usage ( 前端進度要用 )', r.sent && r.sent.stream_options && r.sent.stream_options.include_usage === true, r.sent);
+  r = await call('/plain/llm/openai', {model: 'gpt-6.1-terra', messages: []});
+  ok('非串流不補', r.sent && !('stream_options' in r.sent), r.sent);
   r = await call('/plain/llm/anthropic', {model: 'claude-opus-5-5', tools: TOOLS, messages: []});
   ok('anthropic 不受影響', r.sent && !('reasoning_effort' in r.sent), r.sent);
 }
@@ -75,7 +80,7 @@ console.log('\n[掛載點覆寫]');
 {
   let r = await call('/custom/llm/openai', {model: 'gpt-6-luna', tools: TOOLS, messages: []});
   ok('null 關掉內建', r.sent && !('reasoning_effort' in r.sent), r.sent);
-  r = await call('/custom/llm/openai', {model: 'gpt-5', tools: TOOLS, messages: []});
+  r = await call('/custom/llm/openai', {model: 'my-model', tools: TOOLS, messages: []});
   ok('自己加的 model', r.sent && r.sent.reasoning_effort === 'minimal', r.sent);
   r = await call('/custom/llm/openai', {model: 'gpt-6.1-terra', tools: TOOLS, messages: []});
   ok('沒寫到的 model 照內建', r.sent && r.sent.reasoning_effort === 'none', r.sent);

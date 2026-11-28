@@ -1,6 +1,6 @@
 {
   "name": "@plotdb/wagent",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "agent-compatible editing host: the agent works in a browser-local workspace and can see what it renders",
   "main": "api/index.js",
   "files": [

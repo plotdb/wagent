@@ -34,7 +34,8 @@ const PROVIDERS = {
     headers: function(key) {
       return {'content-type': 'application/json', authorization: `Bearer ${key}`};
     },
-    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
+    // gpt-5 / gpt-5-mini ( 2026-12-11 下線 ) 與 gpt-4.1 ( 2027-01-14 ) 已拿掉; 還要用就自己加進 models
+    models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
     // 預設的 url 以外的上游, 走 /llm/<provider>/<endpoint>。meter: 計量用哪一份 ( 見 meter.js )
     endpoints: {
       responses: {url: 'https://api.openai.com/v1/responses', meter: 'openai-responses'}
@@ -125,9 +126,10 @@ module.exports = function(opt) {
     }
 
     // openai 串流時預設不回 usage — 要明講。沒有這行, 走 openai 的呼叫就只剩
-    // bytes 估算, 而估算與實數差一個量級。
+    // bytes 估算, 而估算與實數差一個量級。不記帳的掛載點也要: 前端的進度 ( progress 的 outTokens /
+    // inTokens ) 一樣靠這個 chunk, 少了就只剩估計值。只多一個 choices 為空的 chunk, provider 本來就略過它
     // ( responses 的 usage 本來就在 response.completed 裡 )
-    if(onUsage && name === 'openai' && !ep && body.stream) {
+    if(name === 'openai' && !ep && body.stream) {
       body.stream_options = Object.assign({}, body.stream_options, {include_usage: true});
     }
 
@@ -285,7 +287,8 @@ module.exports.providers = PROVIDERS;
 
 // 目前會用哪個 provider / model。挑法與 proxy 的 key 查找一致 —
 // 兩邊分開就會出現「畫面說 anthropic, 實際打 openai」這種分岔。
-const DEFAULT_MODEL = {anthropic: 'claude-opus-4-8', openai: 'gpt-5'};
+// openai 的預設: gpt-5 下線後改 gpt-6.2-sol ( OpenAI 給 gpt-5 的替代是 sol 這一級; 走 responses, 見 via )
+const DEFAULT_MODEL = {anthropic: 'claude-opus-4-8', openai: 'gpt-6.2-sol'};
 const ENV_MODEL = {anthropic: 'ANTHROPIC_MODEL', openai: 'OPENAI_MODEL'};
 
 // 每個掛載點自己的模型設定。env 只是 fallback, 而且每次都現讀 (應用可能在掛載後才填 env)。
