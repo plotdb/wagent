@@ -109,6 +109,34 @@ const METERS = {
   }
 };
 
+// openai 的 /v1/responses: 串流事件各自帶 type, usage 只在最後的 response.completed ( 被截斷時是
+// response.incomplete ) 的 response.usage。input_tokens **含**快取, 拆法同上面的 openai。
+// cache_write_tokens 同樣當作 input_tokens 的一部分 ( 它在 input_tokens_details 裡, 是拆分項 ) —— 沒實測到過非 0 的值
+function responsesUsage(u) {
+  if(!u) { return null; }
+  const d = u.input_tokens_details || {};
+  const read = d.cached_tokens || 0;
+  const write = d.cache_write_tokens || 0;
+  return {
+    input: Math.max(0, (u.input_tokens || 0) - read - write),
+    output: u.output_tokens || 0,
+    cacheRead: read,
+    cacheWrite: write
+  };
+}
+METERS['openai-responses'] = {
+  scan: function(d) {
+    if(!d || (d.type !== 'response.completed' && d.type !== 'response.incomplete') || !d.response) { return null; }
+    return responsesUsage(d.response.usage);
+  },
+  read: function(j) { return responsesUsage(j && j.usage); },
+  // 文字、tool 參數、推理摘要的 delta。推理本身不串 ( 加密 ), 同 chat completions 看不到
+  text: function(d) {
+    if(!d || typeof d.delta !== 'string') { return ''; }
+    return /^response\.(output_text|function_call_arguments|reasoning_summary_text|reasoning_text)\.delta$/.test(d.type) ? d.delta : '';
+  }
+};
+
 // 收集一次呼叫的用量。串流時 usage 分散在多個事件, 所以是累加的。
 function createMeter(name, tune) {
   const m = METERS[name] || null;

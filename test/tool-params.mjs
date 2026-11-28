@@ -36,7 +36,6 @@ const app = express();
 app.use(express.json());
 app.use('/plain', wagent({}));
 app.use('/custom', wagent({
-  models: {openai: wagent.models.openai.concat(['gpt-6.2-sol'])},
   toolParams: {openai: {'gpt-6-luna': null, 'gpt-5': {reasoning_effort: 'minimal'}}}
 }));
 const srv = await new Promise((r) => { const x = app.listen(0, () => r(x)); });
@@ -53,7 +52,7 @@ const call = async (path, body) => {
 console.log('\n[內建]');
 {
   ok('預設白名單有 terra / luna', ['gpt-6.1-terra', 'gpt-6-luna'].every((m) => wagent.models.openai.includes(m)));
-  ok('預設白名單沒有 sol ( agent loop 跑不起來 )', !wagent.models.openai.includes('gpt-6.2-sol'));
+  ok('預設白名單有 sol ( 0.9.0 起走 responses, 見 test/responses.mjs )', wagent.models.openai.includes('gpt-6.2-sol'));
   let r = await call('/plain/llm/openai', {model: 'gpt-6.1-terra', tools: TOOLS, messages: []});
   ok('terra + tools: 補 none', r.sent && r.sent.reasoning_effort === 'none', r.sent);
   r = await call('/plain/llm/openai', {model: 'gpt-6-luna', tools: TOOLS, messages: []});
@@ -81,7 +80,7 @@ console.log('\n[掛載點覆寫]');
   r = await call('/custom/llm/openai', {model: 'gpt-6.1-terra', tools: TOOLS, messages: []});
   ok('沒寫到的 model 照內建', r.sent && r.sent.reasoning_effort === 'none', r.sent);
   r = await call('/custom/llm/openai', {model: 'gpt-6.2-sol', messages: [], response_format: {type: 'json_schema'}});
-  ok('sol 單發 ( 自己加進白名單 ): 原樣', r.status === 200 && r.sent && !('reasoning_effort' in r.sent), r);
+  ok('sol 單發走 chat completions: 原樣', r.status === 200 && r.sent && !('reasoning_effort' in r.sent), r);
   let err = null;
   try { wagent({toolParams: {gemini: {}}}); } catch(x) { err = x; }
   ok('打錯 provider: 掛載時就丟錯', !!err);

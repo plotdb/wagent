@@ -340,10 +340,13 @@ function getSession(key, block) {
     // host tool 只送 schema 那幾個欄位 (timeout 是給 runtime 的)
     const tools = toolsFor(r[1].preset).concat(hostTools.map(toolSchema));
     const make = function(provider, model, history) {
+      // endpoints: 哪些 model 走預設以外的上游 ( openai 的 responses ), 由掛載點決定 ( /provider )
+      const p = (r[0].providers || {})[provider] || {};
       return (CREATE[provider] || createOpenAI)({
         system: system, tools: tools, runTool: runTool,
         api: api, model: model, headers: getHeaders,
-        maxSteps: maxSteps, softSteps: softSteps, maxImages: maxImages, lang: lang, history: history
+        maxSteps: maxSteps, softSteps: softSteps, maxImages: maxImages, lang: lang, history: history,
+        endpoints: p.endpoints
       });
     };
     // 匯入的紀錄 ( 見上方〈對話的保存與壓縮〉 ): 當作起始歷史, provider 不同先轉換

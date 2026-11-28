@@ -34,10 +34,16 @@ const PROVIDERS = {
     headers: function(key) {
       return {'content-type': 'application/json', authorization: `Bearer ${key}`};
     },
-    // gpt-6.2-sol 不在這裡: 它在 chat completions 帶 tools 一定 400 ( reasoning 關不掉, 不收 'none' ),
-    // agent loop 跑不起來, 放進選單就是一個按了必失敗的選項。單發 ( 不帶 tools ) 要用就自己加進 models
-    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-6.1-terra', 'gpt-6-luna'],
-    // 帶 tools 時補上的參數 ( body 已經有的不蓋 )。這兩個預設開 reasoning, 而 chat completions
+    models: ['gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
+    // 預設的 url 以外的上游, 走 /llm/<provider>/<endpoint>。meter: 計量用哪一份 ( 見 meter.js )
+    endpoints: {
+      responses: {url: 'https://api.openai.com/v1/responses', meter: 'openai-responses'}
+    },
+    // 哪些 model 要走哪個 endpoint ( 沒列的走預設 url )。前端從 /provider 得知, 自己組那個格式的請求。
+    // gpt-6.2-sol 在 chat completions 帶 tools 一定 400 ( 推理關不掉, 不收 'none' ), 只能走 responses。
+    // 掛載點可用 endpoints 覆寫, 見 config()
+    via: {'gpt-6.2-sol': 'responses'},
+    // 帶 tools 時補上的參數 ( body 已經有的不蓋; 只用於預設 url, 參數名稱是 chat completions 的 )。這兩個預設開 reasoning, 而 chat completions
     // 不收 tools + reasoning ( 400 ), 要明講 'none' 才能用。gpt-5 系列不收 'none', gpt-4.1 不認得這個欄位,
     // 所以只能逐個 model 列, 不能整個 provider 一起送。掛載點可用 toolParams 覆寫, 見 config()
     toolParams: {
@@ -91,6 +97,11 @@ module.exports = function(opt) {
     const name = req.params.provider;
     const p = PROVIDERS[name];
     if(!p || !cfg.enabled(name)) { return res.status(404).json({error: `unknown provider: ${name}`}); }
+    // /llm/<provider>/<endpoint>: 同一家的另一個上游 ( 例如 openai 的 responses )。
+    // key、白名單、rate limit、記帳都照同一個 provider
+    const epName = req.params.endpoint || null;
+    const ep = epName ? (p.endpoints || {})[epName] : null;
+    if(epName && !ep) { return res.status(404).json({error: `unknown endpoint: ${name}/${epName}`}); }
     const key = p.key();
     if(!key) { return res.status(503).json({error: `no api key for ${name}`}); }
     // 490 + lderror body: lderror 的 id 空間跟 HTTP 4xx/5xx 沒有一對一關係,
@@ -108,18 +119,19 @@ module.exports = function(opt) {
     }
     // 帶 tools 的呼叫補上這個 model 要的參數 ( 見 PROVIDERS 的 toolParams )。只看 tools 有沒有, 不看內容;
     // 不帶 tools 的單發呼叫原樣送, reasoning 照上游預設
-    if(Array.isArray(body.tools) && body.tools.length) {
+    if(!ep && Array.isArray(body.tools) && body.tools.length) {
       const extra = cfg.toolParams(name, body.model);
       Object.keys(extra).forEach(function(k) { if(body[k] === undefined) { body[k] = extra[k]; } });
     }
 
     // openai 串流時預設不回 usage — 要明講。沒有這行, 走 openai 的呼叫就只剩
     // bytes 估算, 而估算與實數差一個量級。
-    if(onUsage && name === 'openai' && body.stream) {
+    // ( responses 的 usage 本來就在 response.completed 裡 )
+    if(onUsage && name === 'openai' && !ep && body.stream) {
       body.stream_options = Object.assign({}, body.stream_options, {include_usage: true});
     }
 
-    const meter = createMeter(name, opt.tune);
+    const meter = createMeter(ep ? ep.meter : name, opt.tune);
     // budget 要守就一定要有 request 的 byte 數, 不能只在 onUsage 時才算
     if(onUsage || budgetOf) { meter.request(body); }
 
@@ -159,12 +171,12 @@ module.exports = function(opt) {
     // no-op。status 0 表示「沒有完整走完」。
     res.on('close', function() { report(0); });
 
-    log('llm', `-> ${name} ${body.model || '(default)'}${body.stream ? ' (stream)' : ''}`);
+    log('llm', `-> ${name}${epName ? '/' + epName : ''} ${body.model || '(default)'}${body.stream ? ' (stream)' : ''}`);
     const ac = new AbortController();
     // 使用者離開時也要放掉上游 —— 不然我們已經不看了, 它還在生成 (而且還在
     // 計費)。這與 report(0) 是兩件事: 一個是記帳, 一個是停止花錢。
     res.on('close', function() { if(!done) { ac.abort(); } });
-    fetch(p.url, {
+    fetch(ep ? ep.url : p.url, {
       method: 'POST',
       headers: p.headers(key),
       body: JSON.stringify(body),
@@ -282,6 +294,8 @@ const ENV_MODEL = {anthropic: 'ANTHROPIC_MODEL', openai: 'OPENAI_MODEL'};
 //   provider: 預設 provider (其次 LLM_PROVIDER, 再其次第一個有 key 的)
 //   model:    預設 model。字串 = 給預設 provider; {anthropic, openai} = 各自的預設
 //             (其次 ANTHROPIC_MODEL / OPENAI_MODEL, 再其次 DEFAULT_MODEL)
+//   endpoints:  {openai: {'<model>': 'responses' | null}} 這個 model 走哪個 endpoint, 逐個 model 取代內建的
+//             ( PROVIDERS 的 via ); null = 走預設 url
 //   toolParams: {openai: {'<model>': {...}}} 帶 tools 時補上的參數, 逐個 model 取代內建的那一份;
 //             null / false = 這個 model 不補
 // 預設 model 一律在白名單內: 那是管理者選的, 被自己的白名單擋掉 (先前 env 設新模型就是這樣全滅) 沒有意義。
@@ -289,12 +303,20 @@ function config(opt) {
   opt = opt || {};
   const models = opt.models || {};
   const tp = opt.toolParams || {};
+  const eps = opt.endpoints || {};
   if(opt.provider && !PROVIDERS[opt.provider]) { throw new Error(`unknown provider: ${opt.provider}`); }
   Object.keys(models).forEach(function(n) {
     if(!PROVIDERS[n]) { throw new Error(`unknown provider in models: ${n}`); }
   });
   Object.keys(tp).forEach(function(n) {
     if(!PROVIDERS[n]) { throw new Error(`unknown provider in toolParams: ${n}`); }
+  });
+  Object.keys(eps).forEach(function(n) {
+    if(!PROVIDERS[n]) { throw new Error(`unknown provider in endpoints: ${n}`); }
+    Object.keys(eps[n] || {}).forEach(function(m) {
+      const v = eps[n][m];
+      if(v && !(PROVIDERS[n].endpoints || {})[v]) { throw new Error(`unknown endpoint for ${n} / ${m}: ${v}`); }
+    });
   });
   const names = Object.keys(PROVIDERS);
   const enabled = function(n) {
@@ -317,6 +339,16 @@ function config(opt) {
     if(m && l.indexOf(m) < 0) { l.unshift(m); }
     return l;
   };
+  // 白名單內、不走預設 url 的 model -> endpoint 名稱。前端依它決定請求的格式
+  const via = function(n) {
+    const own = eps[n] || {};
+    const out = {};
+    allow(n).forEach(function(m) {
+      const v = Object.prototype.hasOwnProperty.call(own, m) ? own[m] : (PROVIDERS[n].via || {})[m];
+      if(v) { out[m] = v; }
+    });
+    return out;
+  };
   const available = function(n) { return enabled(n) && !!PROVIDERS[n].key(); };
   const info = function() {
     const want = opt.provider || process.env.LLM_PROVIDER;
@@ -329,7 +361,12 @@ function config(opt) {
     }
     // 只列有 key 的: 前端的選單不該出現按了必失敗的選項
     const providers = {};
-    names.filter(available).forEach(function(n) { providers[n] = {model: model(n), models: allow(n)}; });
+    // endpoints: 只在有 model 不走預設 url 時才有 ( 沒有就是全部走預設, 同 0.8.2 )
+    names.filter(available).forEach(function(n) {
+      providers[n] = {model: model(n), models: allow(n)};
+      const v = via(n);
+      if(Object.keys(v).length) { providers[n].endpoints = v; }
+    });
     return {provider: name, model: name ? model(name) : null, providers: providers};
   };
   const toolParams = function(n, m) {

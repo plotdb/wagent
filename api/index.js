@@ -24,6 +24,8 @@ const proxy = require('./proxy');
 //                false / [] = 不開放)。前端只能在這裡面切換。見 proxy.js 的 config()
 // opt.toolParams: 帶 tools 時補上的參數 {openai: {'<model>': {reasoning_effort: 'none'}}}, 逐個 model
 //                取代內建的 ( 內建: gpt-6.1-terra / gpt-6-luna 送 'none' )。見 proxy.js 的 config()
+// opt.endpoints: 哪些 model 走預設以外的上游 {openai: {'<model>': 'responses' | null}}, 逐個 model 取代內建的
+//                ( 內建: gpt-6.2-sol 走 responses )。/provider 會回報, 前端照它組請求。見 proxy.js 的 config()
 // opt.rate:      proxy 的 rate limit {max, windowMs}
 // opt.usage:     function(record) — 每次 LLM 呼叫的用量 (見 proxy.js / meter.js)。
 //                不給就不記帳; 帳戶與額度是應用層的事, wagent 只負責把數字算出來。
@@ -45,10 +47,13 @@ module.exports = function(opt) {
   router.use('/runtime', express.static(path.join(__dirname, '..', 'client', 'runtime')));
 
   // browser 端 agent loop 用的 llm proxy — 後端唯一暴露的能力面
-  router.post('/llm/:provider', proxy({
+  // /llm/:provider/:endpoint 是同一家的另一個上游 ( openai 的 responses ), 規則同一份
+  const llm = proxy({
     log: log, config: models, rate: opt.rate, lang: lang,
     usage: opt.usage, budget: opt.budget, tune: opt.tune
-  }));
+  });
+  router.post('/llm/:provider', llm);
+  router.post('/llm/:provider/:endpoint', llm);
 
   // {provider, model, providers: {<name>: {model, models}}, lang} — 前端的模型選單由此而來;
   // lang 讓前端不必另外設定就跟著掛載點的語言

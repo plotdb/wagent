@@ -8,8 +8,18 @@ import {createProgress} from '../progress.js';
 // runTool 可回傳 Promise (前端 fs / shell 皆為 async)
 // 歷史 append-only, 見 anthropic.js 的同一段。openai (chat completions) 的快取是自動的
 // 前綴比對, 不必標快取點 —— 只要前面的訊息不改就吃得到。
-export function createSession({system, tools, runTool, api, model, headers, maxSteps, softSteps, maxImages, lang, history: seed}) {
+//
+// 兩個上游, 一份歷史: 有些 model ( gpt-6.2-sol ) 在 chat completions 帶 tools 就 400, 只能走 /v1/responses。
+// 歷史一律存成 chat completions 的格式 ( format 仍是 'openai' ), 走 responses 時每次呼叫才轉成它的 input
+// items、回應再轉回 assistant message —— 所以 convert.js / compact.js / 對話保存都不必知道有兩種。
+// 轉換是固定的, 前綴不變就一樣吃得到快取。
+//   endpoints: {'<model>': 'responses'} 哪些 model 走 responses ( 來自 /provider, 見 api/proxy.js 的 via );
+//              沒列的走 chat completions
+// responses 的推理 ( 加密的 reasoning item ) 要帶回去, 多步 tool 呼叫之間才接得上: 存在 assistant message 的
+// reasoning 欄位 {model, items}, 只送回給同一個 model; 走 chat completions 時拿掉 ( 它不認得 )
+export function createSession({system, tools, runTool, api, model, headers, maxSteps, softSteps, maxImages, lang, history: seed, endpoints}) {
   const url = (api || '/api/agent') + '/llm/openai';
+  const via = function(m) { return (endpoints || {})[m] === 'responses' ? 'responses' : 'chat'; };
   // 見 anthropic.js 的同一段
   const MAX_TRUNCATED = 2;   // 見 anthropic.js
   const hardMax = maxSteps > 0 ? maxSteps : 30;
@@ -20,6 +30,91 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     return {type: 'function', function: {name: t.name, description: t.description, parameters: t.parameters}};
   });
   let history = [{role: 'system', content: system}].concat(Array.isArray(seed) ? seed : []);
+  // responses 的 function tool 是扁平的; strict 明講 false ( 我們的 schema 不是照 strict 的規則寫的 )
+  const respTools = tools.map(function(t) {
+    return {type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false};
+  });
+
+  // 送 chat completions 時拿掉 responses 才有的欄位
+  function chatMessage(m) {
+    if(!m.reasoning) { return m; }
+    const c = Object.assign({}, m);
+    delete c.reasoning;
+    return c;
+  }
+
+  // chat completions 的訊息 -> responses 的 input items ( system 另外放 instructions )
+  function toInput(h, m) {
+    const out = [];
+    h.forEach(function(x) {
+      if(x.role === 'tool') {
+        out.push({type: 'function_call_output', call_id: x.tool_call_id, output: String(x.content == null ? '' : x.content)});
+        return;
+      }
+      if(x.role === 'assistant') {
+        // 推理只送回給產生它的 model ( 別的 model 解不開 )
+        if(x.reasoning && x.reasoning.model === m) { x.reasoning.items.forEach(function(it) { out.push(it); }); }
+        if(x.content) { out.push({role: 'assistant', content: textOf(x.content)}); }
+        (x.tool_calls || []).forEach(function(c) {
+          out.push({type: 'function_call', call_id: c.id, name: c.function.name, arguments: c.function.arguments || '{}'});
+        });
+        return;
+      }
+      // user ( 與壓縮摘要之類的 system 以外的訊息 ): 字串照送, 陣列逐段轉
+      if(typeof x.content === 'string') { out.push({role: x.role, content: x.content}); return; }
+      out.push({role: x.role, content: (x.content || []).map(function(b) {
+        if(b.type === 'image_url') { return {type: 'input_image', image_url: b.image_url && b.image_url.url}; }
+        return {type: 'input_text', text: b.text || ''};
+      })});
+    });
+    return out;
+  }
+  function textOf(c) {
+    if(typeof c === 'string') { return c; }
+    return (c || []).map(function(b) { return b.text || ''; }).join('');
+  }
+
+  // responses 的 output items -> assistant message
+  function fromOutput(items, m) {
+    const msg = {role: 'assistant', content: ''};
+    const calls = [];
+    const reasoning = [];
+    items.forEach(function(it) {
+      if(it.type === 'message') {
+        (it.content || []).forEach(function(b) { if(b.type === 'output_text') { msg.content += b.text || ''; } });
+      } else if(it.type === 'function_call') {
+        calls.push({id: it.call_id, type: 'function', function: {name: it.name, arguments: it.arguments || ''}});
+      } else if(it.type === 'reasoning') {
+        // 送回去時不帶 status ( input 不收 )
+        const r = Object.assign({}, it);
+        delete r.status;
+        reasoning.push(r);
+      }
+    });
+    if(calls.length) { msg.tool_calls = calls; }
+    if(reasoning.length) { msg.reasoning = {model: m, items: reasoning}; }
+    return msg;
+  }
+  // 截斷 ( max_output_tokens ) 對應 chat completions 的 'length', 好讓 step() 同一套處理
+  function finishOf(r, msg) {
+    if(r.status === 'incomplete') {
+      return (r.incomplete_details && r.incomplete_details.reason) === 'max_output_tokens' ? 'length' : 'incomplete';
+    }
+    return msg.tool_calls ? 'tool_calls' : 'stop';
+  }
+  // usage 正規化, 同 normUsage。input_tokens 含快取 ( cache_write_tokens 也當作拆分項, 見 api/meter.js )
+  function respUsage(u) {
+    if(!u) { return null; }
+    const d = u.input_tokens_details || {};
+    const read = d.cached_tokens || 0;
+    const write = d.cache_write_tokens || 0;
+    return {
+      input: u.input_tokens != null ? Math.max(0, u.input_tokens - read - write) : null,
+      output: u.output_tokens != null ? u.output_tokens : null,
+      cacheRead: u.input_tokens != null ? read : null,
+      cacheWrite: u.input_tokens != null ? write : null
+    };
+  }
 
   // usage 正規化成 {input, output, cacheRead, cacheWrite}。prompt_tokens **含**快取,
   // 拆成 input ( 未快取 ) + cacheRead, 與 anthropic 同一個形狀; openai 沒有 cacheWrite
@@ -37,11 +132,12 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
   // 回傳 assistant message; cb.onDelta / cb.onProgress 時走 streaming 並累積 content / tool_calls
   // step: 這一輪的第幾次呼叫 ( 只給進度回報用 )
   function createMessage(cb, step) {
+    if(via(model || 'gpt-5') === 'responses') { return createResponse(cb, step); }
     const params = {
       model: model || 'gpt-5',
       max_completion_tokens: 16000,
       tools: toolDefs,
-      messages: history
+      messages: history.map(chatMessage)
     };
     if(cb && (cb.onDelta || cb.onProgress)) { params.stream = true; }
     const body = JSON.stringify(params);
@@ -114,6 +210,94 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         });
       })
       // 失敗也要送一次, 前端才能結束這次呼叫的顯示 ( 例外照樣往上丟 )
+      .catch(function(e) { prog.fail(e); throw e; });
+  }
+
+  // ── /v1/responses ──────────────────────────────────────────────
+  // 同 createMessage 的介面: 回傳 chat completions 形狀的 assistant message ( content / tool_calls /
+  // finish_reason ), 外加 reasoning ( 要帶回去的推理 )。
+  function createResponse(cb, step) {
+    const m = model || 'gpt-5';
+    const params = {
+      model: m,
+      instructions: history[0].content,
+      input: toInput(history.slice(1), m),
+      tools: respTools,
+      max_output_tokens: 16000,
+      // 不在 openai 那邊存對話 ( 歷史在我們這裡 ), 所以推理要拿加密的版本自己帶回去
+      store: false,
+      include: ['reasoning.encrypted_content']
+    };
+    if(cb && (cb.onDelta || cb.onProgress)) { params.stream = true; }
+    const body = JSON.stringify(params);
+    const prog = createProgress({
+      emit: cb && cb.onProgress, provider: 'openai', model: m, step: step, request: body
+    });
+    prog.begin();
+    return fetch(url + '/responses', {
+      method: 'POST',
+      headers: Object.assign({'Content-Type': 'application/json'},
+        (typeof headers === 'function' ? headers() : headers) || {}),
+      body: body
+    })
+      .then(checkResponse)
+      .then(function(r) {
+        if(!params.stream) {
+          return r.json().then(function(j) {
+            const msg = fromOutput(j.output || [], m);
+            msg.finish_reason = finishOf(j, msg);
+            prog.done(respUsage(j.usage), msg.finish_reason);
+            return msg;
+          });
+        }
+        // 依 output_index 收: function_call 的參數 delta 只帶 index, 不帶 call_id
+        const items = [];
+        let text = '';
+        let final = null;
+        return readSSE(r, function(ev) {
+          const d = JSON.parse(ev.data);
+          if(d.type === 'error' || ev.event === 'error') {
+            // proxy 注入的中止事件 ( lderror, 見 api/proxy.js 的 errorEvent ) 或上游的 error 事件
+            const x = d.error || d;
+            const e = new Error(x.message || 'stream error');
+            if(x.name === 'lderror' && !isNaN(+x.id)) { e.id = +x.id; e.name = 'lderror'; }
+            throw e;
+          }
+          if(d.type === 'response.failed') {
+            const x = (d.response && d.response.error) || {};
+            throw new Error(x.message || 'response failed');
+          }
+          if(d.type === 'response.output_item.added' && d.item) {
+            items[d.output_index] = Object.assign({}, d.item);
+            if(d.item.type === 'function_call') {
+              items[d.output_index].arguments = '';
+              prog.phase('tool', d.item.name);
+            }
+          } else if(d.type === 'response.function_call_arguments.delta') {
+            const it = items[d.output_index];
+            if(it) { it.arguments += d.delta; prog.out(d.delta, 'tool', it.name); }
+          } else if(d.type === 'response.output_text.delta') {
+            text += d.delta;
+            prog.out(d.delta, 'text');
+            if(cb.onDelta) { cb.onDelta(d.delta); }
+          } else if(d.type === 'response.reasoning_summary_text.delta' || d.type === 'response.reasoning_text.delta') {
+            prog.out(d.delta, 'thinking');
+          } else if(d.type === 'response.output_item.done' && d.item) {
+            // 完整的那一份為準 ( 參數、加密的推理都在這裡才齊 )
+            items[d.output_index] = d.item;
+          } else if(d.type === 'response.completed' || d.type === 'response.incomplete') {
+            final = d.response || {};
+          }
+        }).then(function() {
+          // 串流沒有收尾 ( 中途斷掉 ) 就當失敗: 不然半截的回覆會被當成完整的交出去
+          if(!final) { throw new Error('stream ended without response.completed'); }
+          const msg = fromOutput(items.filter(Boolean), m);
+          if(!msg.content && text) { msg.content = text; }
+          msg.finish_reason = finishOf(final, msg);
+          prog.done(respUsage(final.usage), msg.finish_reason);
+          return msg;
+        });
+      })
       .catch(function(e) { prog.fail(e); throw e; });
   }
 
