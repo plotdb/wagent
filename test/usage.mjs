@@ -125,7 +125,7 @@ ok(`anthropic: billable ${records[0].billable} (內容 ${nb.content}B / 整個�
 
 // 2. openai 串流 — proxy 要自己補 include_usage
 records.length = 0;
-r = await call('openai', {model: 'gpt-5', stream: true, messages: []}, 'demo-alice');
+r = await call('openai', {model: 'gpt-6.1-terra', stream: true, messages: []}, 'demo-alice');
 assert.equal(r.status, 200);
 assert.deepEqual(lastBody.stream_options, {include_usage: true});
 ok('openai: proxy 補上了 stream_options.include_usage');

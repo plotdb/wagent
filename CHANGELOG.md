@@ -1,5 +1,17 @@
 # Change Logs
 
+## v0.10.0
+
+ - features:
+   - openai 預設 model 改成 `gpt-6.2-sol` ( 原本 `gpt-5`;OpenAI 2026-12-11 下線 gpt-5 / gpt-5-mini, 給的替代是 sol 這一級 )。
+     sol 走 responses ( 見 0.9.0 )。runtime 的 openai provider 沒給 model 時的備援值同步改,
+     沒給 `endpoints` 時用內建的那份 ( sol 走 responses );worker 一律照 `/provider` 給的 ( 沒列就是 `{}` )
+   - openai 預設白名單拿掉 `gpt-5`、`gpt-5-mini`、`gpt-4.1` ( 2027-01-14 下線 ), 剩 sol / terra / luna;
+     還要用就自己加進 `models`。**沒設 model 的 openai 掛載點, 預設 model 會從 gpt-5 換成 sol**
+ - fixes:
+   - chat completions 串流一律補 `stream_options.include_usage`, 不再只在掛載點有設 `usage` 時才補 ——
+     沒設的話前端進度 ( progress 的 outTokens / inTokens ) 只剩估計值
+
 ## v0.9.0
 
  - features:

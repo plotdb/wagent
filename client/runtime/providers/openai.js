@@ -14,12 +14,17 @@ import {createProgress} from '../progress.js';
 // items、回應再轉回 assistant message —— 所以 convert.js / compact.js / 對話保存都不必知道有兩種。
 // 轉換是固定的, 前綴不變就一樣吃得到快取。
 //   endpoints: {'<model>': 'responses'} 哪些 model 走 responses ( 來自 /provider, 見 api/proxy.js 的 via );
-//              沒列的走 chat completions
+//              沒列的走 chat completions。不給就用內建的 ( gpt-6.2-sol 走 responses )
 // responses 的推理 ( 加密的 reasoning item ) 要帶回去, 多步 tool 呼叫之間才接得上: 存在 assistant message 的
 // reasoning 欄位 {model, items}, 只送回給同一個 model; 走 chat completions 時拿掉 ( 它不認得 )
 export function createSession({system, tools, runTool, api, model, headers, maxSteps, softSteps, maxImages, lang, history: seed, endpoints}) {
   const url = (api || '/api/agent') + '/llm/openai';
-  const via = function(m) { return (endpoints || {})[m] === 'responses' ? 'responses' : 'chat'; };
+  // 沒給 endpoints ( 直接用 provider, 不經 worker ) 就用內建的那份, 同 api/proxy.js 的 via;
+  // worker 一定會給 ( 後端沒列就是 {} ), 掛載點關掉的才不會被這裡蓋回去
+  const routes = endpoints || {'gpt-6.2-sol': 'responses'};
+  const via = function(m) { return routes[m] === 'responses' ? 'responses' : 'chat'; };
+  // 沒給 model 時的值, 同 api/proxy.js 的 DEFAULT_MODEL ( worker 一定會給, 這只是直接用 provider 時的備援 )
+  const fallback = 'gpt-6.2-sol';
   // 見 anthropic.js 的同一段
   const MAX_TRUNCATED = 2;   // 見 anthropic.js
   const hardMax = maxSteps > 0 ? maxSteps : 30;
@@ -132,9 +137,9 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
   // 回傳 assistant message; cb.onDelta / cb.onProgress 時走 streaming 並累積 content / tool_calls
   // step: 這一輪的第幾次呼叫 ( 只給進度回報用 )
   function createMessage(cb, step) {
-    if(via(model || 'gpt-5') === 'responses') { return createResponse(cb, step); }
+    if(via(model || fallback) === 'responses') { return createResponse(cb, step); }
     const params = {
-      model: model || 'gpt-5',
+      model: model || fallback,
       max_completion_tokens: 16000,
       tools: toolDefs,
       messages: history.map(chatMessage)
@@ -217,7 +222,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
   // 同 createMessage 的介面: 回傳 chat completions 形狀的 assistant message ( content / tool_calls /
   // finish_reason ), 外加 reasoning ( 要帶回去的推理 )。
   function createResponse(cb, step) {
-    const m = model || 'gpt-5';
+    const m = model || fallback;
     const params = {
       model: m,
       instructions: history[0].content,

@@ -257,7 +257,13 @@ Each mount decides which models its frontend may use, and the default:
  - to extend instead of replace: `models: {anthropic: wagent.models.anthropic.concat(['...'])}`.
  - the proxy rejects ( 400 ) a `model` outside the mount's list, fills the default when
    the body has none, and 404s a provider the mount turned off.
- - with none of these options, behaviour is that of 0.3.0.
+ - with none of these options, behaviour is that of 0.3.0, except for the OpenAI models ( below ).
+
+Built-in OpenAI models ( 0.10.0 ): `gpt-6.2-sol` ( the default ), `gpt-6.1-terra`, `gpt-6-luna`.
+`gpt-5` / `gpt-5-mini` ( shut down by OpenAI on 2026-12-11 ) and `gpt-4.1` ( 2027-01-14 ) were
+removed; add them to `models` if you still need them before then. In our tests ( editing tasks and
+fixing a chart from its snapshot ) all three passed; `gpt-6-luna` cost about 1/15 to 1/20 of sol per
+task, so `model: {openai: 'gpt-6-luna'}` is a reasonable choice when cost matters.
 
 ### Per-model parameters for tool calls
 
@@ -274,8 +280,8 @@ already has is never overwritten.
       }}
     })
 
-It is per model because the same value breaks other models: `gpt-5` / `gpt-5-mini` don't accept
-`'none'`, and `gpt-4.1` rejects `reasoning_effort` altogether.
+It is per model because the same value breaks other models: `gpt-6.2-sol` doesn't accept `'none'`
+( nor did `gpt-5` / `gpt-5-mini` ), and `gpt-4.1` rejected `reasoning_effort` altogether.
 
 `toolParams` only applies to chat completions calls ( the parameter names are its own ), not to
 models that go through `/v1/responses` ( next section ).
@@ -288,7 +294,7 @@ through `/v1/responses` instead. The mount decides which models do:
     require('@plotdb/wagent')({
       endpoints: {openai: {
         'gpt-6.2-sol': null,                      // back to chat completions
-        'gpt-5': 'responses'                      // this one too
+        'gpt-6.1-terra': 'responses'              // this one too ( it then keeps its reasoning )
       }}
     })
 
@@ -311,7 +317,7 @@ request body to `<mount>/llm/<provider>`. The proxy adds the key and applies the
 rate limit, usage and budget as for any other call:
 
     fetch('/api/agent/llm/openai', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({model: 'gpt-5', messages: [...],
+      body: JSON.stringify({model: 'gpt-6.1-terra', messages: [...],
         response_format: {type: 'json_schema', json_schema: {name: 'answer', strict: true, schema: {...}}}})})
 
 `GET <mount>/provider` - the menu for the frontend. `provider` / `model` are the
@@ -319,7 +325,7 @@ defaults ( same fields as 0.3.0 ); `providers` lists only those with a key:
 
     {provider: 'anthropic', model: 'claude-opus-5-5',
      providers: {anthropic: {model: 'claude-opus-5-5', models: ['claude-opus-5-5', ...]},
-                 openai:    {model: 'gpt-5', models: [...]}},
+                 openai:    {model: 'gpt-6.2-sol', models: [...], endpoints: {'gpt-6.2-sol': 'responses'}}},
      lang: 'zh'}                                // the mount's language ( 0.8.0 )
 
 Switching in the middle of a conversation, from the runtime:
