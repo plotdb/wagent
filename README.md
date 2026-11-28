@@ -29,7 +29,7 @@ Backend - mount the router wherever you like:
 
 options: `purpose` ( domain prompt ), `preset` ( `block` default / `plain` ), `lang` ( `zh` default / `en`,
 see Language below ), `log`,
-`provider`, `model`, `models`, `toolParams`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
+`provider`, `model`, `models`, `endpoints`, `toolParams`, `rate`, `usage`, `budget`, `tune` - see `api/index.js`.
 LLM keys come from env: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Which model to use is
 per mount ( below ); `LLM_PROVIDER`, `ANTHROPIC_MODEL`, `OPENAI_MODEL` are the fallback.
 
@@ -277,11 +277,32 @@ already has is never overwritten.
 It is per model because the same value breaks other models: `gpt-5` / `gpt-5-mini` don't accept
 `'none'`, and `gpt-4.1` rejects `reasoning_effort` altogether.
 
-`gpt-6.2-sol` is not on the built-in list: on chat completions it rejects tools at every
-`reasoning_effort` it accepts ( `'none'` isn't one of them ), so the agent loop can't run on it.
-It works for single calls without tools ( below ) if you add it to `models`; used with the runtime
-it fails on the first turn with the upstream's 400 ( "Function tools with reasoning_effort are not
-supported ..." ) — wagent passes that error through as is.
+`toolParams` only applies to chat completions calls ( the parameter names are its own ), not to
+models that go through `/v1/responses` ( next section ).
+
+### OpenAI's Responses API
+
+`gpt-6.2-sol` rejects tools on chat completions at every `reasoning_effort` it accepts, so it goes
+through `/v1/responses` instead. The mount decides which models do:
+
+    require('@plotdb/wagent')({
+      endpoints: {openai: {
+        'gpt-6.2-sol': null,                      // back to chat completions
+        'gpt-5': 'responses'                      // this one too
+      }}
+    })
+
+Built in: `gpt-6.2-sol` → `responses`. `GET <mount>/provider` reports it as
+`providers.openai.endpoints = {'gpt-6.2-sol': 'responses'}` ( only when some allowed model uses
+it ), and the runtime builds that kind of request for those models. The proxy serves it at
+`<mount>/llm/openai/responses` with the same key, model list, rate limit, usage and budget.
+
+The conversation history keeps the chat completions shape either way: each call is translated to
+Responses input items and the answer back to an assistant message. Switching models, converting
+to anthropic, compacting and saving conversations work as before. Responses calls use
+`store: false`, and the model's encrypted reasoning is kept on the assistant message
+( `reasoning: {model, items}` ) and sent back to that same model only, so reasoning carries across
+tool steps. It is dropped for chat completions models and when converting to anthropic.
 
 ### Single calls without the agent loop
 
@@ -290,7 +311,7 @@ request body to `<mount>/llm/<provider>`. The proxy adds the key and applies the
 rate limit, usage and budget as for any other call:
 
     fetch('/api/agent/llm/openai', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({model: 'gpt-6.2-sol', messages: [...],
+      body: JSON.stringify({model: 'gpt-5', messages: [...],
         response_format: {type: 'json_schema', json_schema: {name: 'answer', strict: true, schema: {...}}}})})
 
 `GET <mount>/provider` - the menu for the frontend. `provider` / `model` are the

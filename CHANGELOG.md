@@ -1,5 +1,20 @@
 # Change Logs
 
+## v0.9.0
+
+ - features:
+   - openai 的 `/v1/responses`:`gpt-6.2-sol` 帶 tools 在 chat completions 一定 400, 改走 responses, agent loop
+     跑得起來。哪些 model 走 responses 由掛載點決定 ( `wagent({endpoints: {openai: {'<model>': 'responses' | null}}})`,
+     內建 sol ), `/provider` 回報 `providers.openai.endpoints`, runtime 照它組請求
+   - proxy:`/llm/openai/responses` 轉到 responses 的上游, key、白名單、rate limit、記帳、budget 同一套;
+     meter 認得 `response.completed` / `response.incomplete` 的 usage 與各種 delta
+   - 歷史仍存 chat completions 的格式 ( `format: 'openai'` ), 每次呼叫才轉成 input items、回應轉回來 ——
+     換模型、轉 anthropic、壓縮、對話保存都不變。加密的推理存在 assistant message 的 `reasoning`,
+     只送回給同一個 model;走 chat completions 與轉 anthropic 時拿掉
+   - openai 預設白名單加上 `gpt-6.2-sol`
+ - tweaks:
+   - `test/responses.mjs`
+
 ## v0.8.2
 
  - features:
