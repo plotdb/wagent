@@ -1,0 +1,107 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>wagent — 對話歷史 sample</title><script src="/assets/lib/proxise/main/index.min.js"></script><script src="/assets/lib/@plotdb/semver/main/index.min.js"></script><script src="/assets/lib/@plotdb/csscope/main/index.min.js"></script><script src="/assets/lib/@plotdb/rescope/main/index.min.js"></script><script src="/assets/lib/@plotdb/block/main/index.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script><style type="text/css">*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Helvetica Neue","PingFang TC",sans-serif;height:100vh;display:flex;background:#f5f5f2}#rail{width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0;background:#23272e}#rail .grow{flex:1}#rail button{width:38px;height:38px;border:0;border-radius:8px;background:transparent;color:#9aa3ae;cursor:pointer;display:flex;align-items:center;justify-content:center}#rail button:hover{background:#343a44;color:#fff}#rail button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.panel{width:420px;flex:none;border-right:1px solid #ddd;background:#fff;display:none}body.show-list #hist-root,body.show-chat #chat-root{display:block}body.show-list #rail button[data-act=list],body.show-chat #rail button[data-act=chat]{background:#2b6cb0;color:#fff}#about{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center}#about[hidden]{display:none}#about .card{width:420px;max-width:calc(100vw - 32px);background:#fff;border-radius:10px;padding:20px 22px;box-shadow:0 12px 40px rgba(0,0,0,0.25);font-size:13.5px;line-height:1.7;color:#333}#about .card h2{margin:0 0 8px;font-size:17px}#about .card p{margin:0 0 8px}#about .card button{margin-top:6px;padding:6px 16px;border:0;border-radius:6px;background:#2b6cb0;color:#fff;cursor:pointer}.main{flex:1;min-width:0;display:flex;flex-direction:column}.bar{font:12px -apple-system,"PingFang TC",sans-serif;color:#888;padding:8px 12px;border-bottom:1px solid #eee;background:#fff}.bar b{color:#333}.bar .store{float:right}.bar .store a{margin-left:10px;color:#2b6cb0}.bar .store a.on{font-weight:700;color:#333;text-decoration:none}.inspect{flex:1;min-height:0;display:flex;gap:12px;padding:12px}.inspect .col{flex:1;min-width:0;display:flex;flex-direction:column}.inspect .col.wide{flex:2}.inspect h3{font-size:12px;color:#666;margin:0 0 6px}.inspect #list,.inspect pre{flex:1;min-height:0;overflow:auto;margin:0;background:#fff;border:1px solid #e2e2de;border-radius:6px;padding:8px;font:11.5px/1.5 Menlo,monospace}.row{padding:4px 6px;border-bottom:1px solid #f0f0f0}.row.cur{background:#eef4fb}.row .t{font-weight:600;color:#333}.row .m{color:#999}</style></head><body class="show-chat"><nav id="rail"><button type="button" data-act="list" title="對話列表"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"></path></svg></button><button type="button" data-act="chat" title="對話"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"></path></svg></button><button type="button" data-act="new" title="新對話 ( history.new() )"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></button><div class="grow"></div><button type="button" data-act="settings" title="設定"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg></button></nav><div class="panel" id="hist-root"></div><div class="panel" id="chat-root"></div><div id="about" hidden><div class="card"><h2>wagent 測試頁</h2><p>這一頁是 @plotdb/wagent 的「對話歷史」測試頁, 不是正式產品。</p><p>左邊的 icon 列是測試頁自己做的外殼, 不在 wagent 的 dist 裡: 列表是 history block ( block/history ), 對話是 chat block ( block/chat ), 兩者共用同一個 createHistory 物件; 「＋」直接呼叫 history.new()。</p><p>資料夾可以自己新增 ( 「＋ 資料夾」)、改名、刪除 ( 刪資料夾時對話會移出 ); 「範例 ( 鎖住 )」是頁面程式用 history.addFolder(name, {locked: true}) 放的, 使用者不能動它。</p><p>每輪結束會存一筆紀錄, 右邊即時顯示 store 裡的內容。store 可從右上角切換 ( http / IndexedDB / memory )。</p><button id="about-close" type="button">關閉</button></div></div><div class="main"><div class="bar"><b>對話歷史</b> — 左邊 icon 列切換列表 / 對話 ( 一次一個 )。每輪結束存一筆, 右邊是 store 的內容<span class="store">store:<a href="?store=http">http ( /api/chats → logs/chats/ )</a><a href="?store=idb">IndexedDB</a><a href="?store=memory">memory</a></span></div><div class="inspect"><div class="col"><h3>列表 ( store.list() 的摘要 )</h3><div id="list"></div></div><div class="col wide"><h3>目前這筆 ( store.load(id) ) — session.history 只列長度</h3><pre id="record"></pre></div></div></div><script type="module">window.wagentRuntime = import('/assets/lib/@plotdb/wagent/main/runtime/client.js');</script><script type="module">// 對話歷史 sample: chat block + createHistory. 右邊直接讀 store, 看存了什麼 ( record 格式見 runtime/history.js ).
+// ?store=http ( 預設, server.js 的 /api/chats ) | idb | memory
+const api = '/api/agent';
+const which = new URLSearchParams(location.search).get('store') || 'http';
+document.querySelectorAll('.store a').forEach((a) => { if(a.getAttribute('href') === '?store=' + which) { a.classList.add('on'); } });
+
+const mgr = new block.manager({
+  registry: (o) => {
+    const bust = o.type === 'css' || o.type === 'js' ? '' : `?t=${Date.now()}`;
+    const p = o.path || ({js: 'index.min.js', css: 'index.min.css'}[o.type] || 'index.html');
+    return `/assets/lib/${o.name}/${o.version || 'main'}/${p}${bust}`;
+  }
+});
+
+const W = await window.wagentRuntime;
+const rt = await W.createRuntime({api, mounts: {'/home': {backend: 'opfs', path: 'history'}}});
+window.rt = rt;
+
+const store = which === 'idb' ? W.indexedDBStore({name: 'wagent-history-sample'})
+  : which === 'memory' ? W.memoryStore()
+  : W.httpStore({url: '/api/chats', folders: true});   // 資料夾清單: GET / PUT /api/chats/_folders
+// 第一輪結束後請便宜的模型取標題 ( 失敗就沿用第一句話 )
+const history = W.createHistory(rt, {store, images: 1, title: {provider: 'openai', model: 'gpt-6-luna'}});
+window.history_ = history;
+// 示範鎖住的資料夾: host 的程式放的, 使用者在列表裡不能改名 / 刪除 / 搬進搬出
+await history.addFolder('範例 ( 鎖住 )', {locked: true});
+
+// chat 與 history block 拿同一個 history 物件, 靠它的事件同步
+const cls = await mgr.get({name: '@plotdb/wagent', path: 'block/chat/index.html'});
+const inst = await cls.create({
+  root: document.getElementById('chat-root'),
+  data: {api, transport: rt.transport, models: rt, history, session: 'history-sample', lang: 'zh', ui: {autoFix: false, history: false}}
+});
+window.chat = inst.interface();
+
+const hcls = await mgr.get({name: '@plotdb/wagent', path: 'block/history/index.html'});
+const hinst = await hcls.create({
+  root: document.getElementById('hist-root'),
+  data: {
+    history, lang: 'zh',
+    // 內建的操作 + 一個自訂的
+    actions: ['rename', 'fork', 'pin', 'folder', {
+      name: 'copy-id', label: '複製 id',
+      run: (it, ctx) => navigator.clipboard.writeText(it.id).then(() => ctx.note('已複製 ' + it.id))
+    }, 'delete']
+  }
+});
+window.histPanel = hinst.interface();
+
+// ── 測試頁的外殼: 左邊 icon 列, 一次只開 list 或 chat ──
+function show(which) {
+  document.body.classList.toggle('show-list', which === 'list');
+  document.body.classList.toggle('show-chat', which === 'chat');
+}
+const about = document.getElementById('about');
+const acts = {
+  list: () => show('list'),
+  chat: () => show('chat'),
+  // 「新對話」不一定要在哪個 block 裡: 任何按鈕呼叫 history.new() 就好
+  new: () => history.new().then(() => show('chat')).catch((e) => console.warn(e)),
+  settings: () => { about.hidden = false; }
+};
+document.querySelectorAll('#rail button').forEach((b) => { b.onclick = () => acts[b.dataset.act](); });
+document.getElementById('about-close').onclick = () => { about.hidden = true; };
+about.onclick = (e) => { if(e.target === about) { about.hidden = true; } };
+document.addEventListener('keydown', (e) => { if(e.key === 'Escape') { about.hidden = true; } });
+// 從列表開了一筆 ( 或在列表按新對話 ) 就切到對話
+histPanel.on('open', () => show('chat'));
+histPanel.on('new', () => show('chat'));
+
+// ── 右邊: store 的內容 ──
+const listEl = document.getElementById('list');
+const recEl = document.getElementById('record');
+const fmt = (ms) => ms ? new Date(ms).toLocaleString() : '';
+function drawList() {
+  history.list().then((items) => {
+    listEl.innerHTML = '';
+    if(!items.length) { listEl.textContent = '( 空的 )'; return; }
+    items.forEach((it) => {
+      const d = document.createElement('div');
+      d.className = 'row' + (it.id === history.current() ? ' cur' : '');
+      const t = document.createElement('div'); t.className = 't'; t.textContent = it.title;
+      const m = document.createElement('div'); m.className = 'm';
+      m.textContent = `${it.pinned ? '📌 ' : ''}${it.folder ? '[' + it.folder + '] ' : ''}${it.id} · ${it.turns} 輪 · ${it.provider || '-'}/${it.model || '-'} · ${fmt(it.updated)}`;
+      d.appendChild(t); d.appendChild(m);
+      listEl.appendChild(d);
+    });
+  });
+}
+function drawRecord() {
+  const id = history.current();
+  if(!id) { recEl.textContent = '( 新對話, 還沒存 — 第一輪結束後才會有 )'; return; }
+  store.load(id).then((r) => {
+    if(!r) { recEl.textContent = '( 找不到 )'; return; }
+    const show = Object.assign({}, r);
+    if(r.session) {
+      show.session = Object.assign({}, r.session, {history: `[${(r.session.history || []).length} messages]`});
+    }
+    recEl.textContent = JSON.stringify(show, null, 2);
+  });
+}
+history.on('list', drawList);
+history.on('saved', () => { drawList(); drawRecord(); });
+history.on('current', () => { drawList(); drawRecord(); });
+drawList();
+drawRecord();
+</script></body></html>

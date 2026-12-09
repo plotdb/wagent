@@ -126,7 +126,7 @@ chat, view ( `client/block/chat/index.html` ):
 | `fixLimit` / `fixFailed` | fix offer text | `{message}` |
 | `fixButton` / `fixSent` / `fixSentNote` | fix offer button and note | |
 | `newTitle` | New block | |
-| `greetEdit` / `greetNew` | first message | `{name}` ( greetEdit ) |
+| `greetEdit` / `greetNew` / `greetChat` | first message ( `greetChat` when there is no sandbox: a plain chat ) | `{name}` ( greetEdit ) |
 | `noKey` | No API key configured (.env) | |
 | `modelNext` / `modelFailed` | model switch messages | `{provider}` `{model}` / `{message}` |
 
@@ -226,6 +226,88 @@ The agent's conversation lives in the worker's memory. To keep it across page lo
 
 `key` is the chat session ( `data.session` of the chat block ) - give the chat block a stable
 one, or the session id is random per page load. Storage is the host's business.
+
+### Conversation history
+
+A ChatGPT-like list of past conversations - new chat, open an old one and carry on, delete.
+wagent defines the record and the store interface; where records live is up to the host.
+
+    import {createHistory, httpStore} from '.../runtime/client.js';
+    const history = createHistory(rt, {
+      store: httpStore({url: '/api/agent/chats', headers: () => ({'x-csrf': token})}),
+      images: 1,                                       // screenshots kept in the saved session
+      title: {provider: 'openai', model: 'gpt-6-luna'} // optional: let a cheap model name it
+    });
+    // a history panel ( its own block ): new chat, search, pinned / folders, open and per-item actions
+    create({name: '@plotdb/wagent', path: 'block/history/index.html'}, sideRoot, {history});
+    // chat block: pass the same object. Its default view also gets "History ▾" and "+ New chat" in the
+    // header - turn them off one by one with ui: {history: false, newChat: false}
+    create({name: '@plotdb/wagent', path: 'block/chat/index.html'}, root, {transport: rt.transport, models: rt, history, session: 'studio'});
+    // or any button of your own: history.new()
+
+A record is saved after every turn ( one record per conversation ):
+
+    {v: 1, id, title, created, updated, provider, model, turns,
+     session,      // rt.sessions.export() - what the model sees
+     transcript,   // what people read: [{role: 'user' | 'assistant' | 'tool' | 'error' | 'info', at, ...}]
+                   //   tool entries: {tool, path, input ( long strings clipped ), ok, error ( message )}
+     meta,         // the host's own, saved as is ( history.meta({...}) )
+     pinned, folder, forkOf}   // optional: set by update / fork
+
+ids are `[A-Za-z0-9_-]{1,64}` ( generated ones look like `c_mxaj4u6p_394qk9` ). The title
+defaults to the first message; with `title` set a model is asked once after the first turn.
+
+A store is `{list({limit}), load(id), save(id, record), remove(id)}`, all returning promises;
+`list` returns summaries ( the record without `session` / `transcript` ), newest `updated`
+first. Built in: `indexedDBStore({name})` ( the default ), `memoryStore()`, and `httpStore({url,
+headers})`, which expects
+
+    GET    {url}?limit=N   -> [summary, ...]
+    GET    {url}/{id}      -> record, or 404
+    PUT    {url}/{id}      <- record
+    DELETE {url}/{id}
+
+`history.list({limit}) / open(id) / new() / remove(id) / current() / meta(obj)`,
+`update(id, {title, pinned, folder, meta})` ( does not touch `updated` ), `rename(id, title)`,
+`fork(id, {title | suffix})` ( a copy with a new id, not opened ); events `saved`, `list`,
+`current`, `error`, `folder`. Switching is refused while a turn is running.
+
+Folders are one level, a plain name on the record. The folders that exist are the saved list
+plus any name a record uses, so an empty folder stays:
+
+    history.folders()                        // [{name, locked?, meta?, count}]
+    history.addFolder('Work', {locked})      // create ( or change its flags )
+    history.lockFolder('Templates')          // users can't rename / delete it or move chats in or out
+    history.renameFolder('Work', 'Jobs')     // its records follow; onto an existing name = merge
+    history.removeFolder('Jobs')             // records move out; {records: 'delete'} deletes them too
+
+`locked` is for the UI ( the history block honours it ); the API itself does not refuse - it
+locks users out, not the host's code. A store keeps the list with optional `folders()` /
+`saveFolders(list)` ( without them it lives in memory ), and may add `moveFolder(from, to)` to
+move a folder's records in one call ( `to` null = out of any folder ); otherwise the history
+loads and saves them one by one. `httpStore({url, folders: true})` ( or a URL ) adds
+
+    GET    {url}/_folders  -> [{name, locked?, meta?}, ...], or 404 ( = none )
+    PUT    {url}/_folders  <- the whole list
+
+To rename a folder on your backend in one request, wrap the store:
+`Object.assign(httpStore({...}), {moveFolder: (from, to) => fetch(...)})`. The `folder` event
+( `{op: 'add' | 'update' | 'rename' | 'remove', name, to?, records?}` ) fires after each change.
+
+The history block ( `block/history/index.html` ) takes `data.history`, and optionally
+`actions` - the item menu, in order: built-in `'rename' | 'fork' | 'pin' | 'folder' | 'delete'`
+or your own `{name, label, danger, show(item), run(item, {history, open, note})}`; opening ( a
+click on the row ) is always there - `folderActions`, the folder menu: built-in `'rename' |
+'delete'` or your own `{name, label, danger, show(folder), run(folder, ctx)}` ( locked folders
+get no built-ins ) - `ui: {new, search, folders, folderEdit}` ( `folderEdit: false`: users can't
+create, rename or delete folders at all ), `limit`, `openFork` ( open the copy after branching,
+default true ), `lang` / `strings`. Its interface: `refresh()`,
+`on('open' | 'new' | 'action' | 'error', fn)`.
+
+Without the chat block, `createConversation(rt, {session, store, ...})` is the same
+conversation layer: `send(text)`, events ( `user`, `delta`, `tool`, `reply`, `error`, `busy`,
+`progress`, `queued`, `restore` ), `transcript()`, and with a store the history methods on it.
+Redraw from the list on `restore`. `/history/` in this repo is a sample page.
 
 Long conversations get compacted: `createRuntime({compact: {at, keep, provider, model}})`
 ( or `rt.setCompact(...)` ) summarises everything but the last `keep` turns with the given

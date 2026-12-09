@@ -77,6 +77,49 @@ app.use('/api/dataviz', require('./api')({
   usage: usage, budget: budget
 }));
 
+// 對話歷史的後端 ( history sample 用 ). wagent 只定 REST 約定 ( 見 client/runtime/history.js 的 httpStore ),
+// 存哪是應用的事 —— 這裡每筆一個 JSON 檔, 放在 logs/chats/ ( 已 gitignore ). 真實系統要依使用者分開
+const chatDir = require('path').join(__dirname, 'logs', 'chats');
+const chatFile = (id) => /^[A-Za-z0-9_-]{1,64}$/.test(id) ? require('path').join(chatDir, id + '.json') : null;
+app.get('/api/chats', (req, res) => {
+  fs.mkdirSync(chatDir, {recursive: true});
+  const all = fs.readdirSync(chatDir).filter((f) => f.endsWith('.json')).map((f) => {
+    try { const r = JSON.parse(fs.readFileSync(require('path').join(chatDir, f), 'utf8')); delete r.session; delete r.transcript; return r; }
+    catch(e) { return null; }
+  }).filter(Boolean).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const n = +req.query.limit;
+  res.json(n > 0 ? all.slice(0, n) : all);
+});
+// 資料夾清單 ( httpStore({folders: true}) ): 整份一起讀寫. 要在 /:id 前面, 不然被當成 id
+const folderFile = require('path').join(__dirname, 'logs', 'chat-folders.json');
+app.get('/api/chats/_folders', (req, res) => {
+  if(!fs.existsSync(folderFile)) { return res.json([]); }
+  res.type('json').send(fs.readFileSync(folderFile, 'utf8'));
+});
+app.put('/api/chats/_folders', (req, res) => {
+  if(!Array.isArray(req.body)) { return res.status(400).json({error: 'expect an array'}); }
+  fs.mkdirSync(require('path').dirname(folderFile), {recursive: true});
+  fs.writeFileSync(folderFile, JSON.stringify(req.body));
+  res.status(204).end();
+});
+app.get('/api/chats/:id', (req, res) => {
+  const f = chatFile(req.params.id);
+  if(!f || !fs.existsSync(f)) { return res.status(404).end(); }
+  res.type('json').send(fs.readFileSync(f, 'utf8'));
+});
+app.put('/api/chats/:id', (req, res) => {
+  const f = chatFile(req.params.id);
+  if(!f) { return res.status(400).json({error: 'bad id'}); }
+  fs.mkdirSync(chatDir, {recursive: true});
+  fs.writeFileSync(f, JSON.stringify(req.body));
+  res.status(204).end();
+});
+app.delete('/api/chats/:id', (req, res) => {
+  const f = chatFile(req.params.id);
+  if(f && fs.existsSync(f)) { fs.unlinkSync(f); }
+  res.status(204).end();
+});
+
 // sample/ 是「應用」不是「頁面」: 不經 srcbuild, 直接以 ES module 交出去。
 // 頁面在 web/src/pug/ 下, 跟另外兩個 sample 一樣。
 app.use('/sample', express.static('sample'));
