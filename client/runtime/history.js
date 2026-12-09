@@ -298,7 +298,7 @@ function askTitle(rt, t, rec) {
 //   h.addFolder(name, {locked, meta}?) 新增 ( 已有就改旗標 ) / h.lockFolder(name, locked = true)
 //   h.renameFolder(from, to) 改名, 裡面的紀錄跟著改 ( to 已存在 = 合併 )
 //   h.removeFolder(name, {records: 'keep' | 'delete'}) 刪掉; 裡面的紀錄預設移出, 'delete' 一起刪
-// h.on(ev, fn): 'saved' (record) / 'list' ( 列表可能變了 ) / 'current' ({id, title}) / 'error' (Error)
+// h.on(ev, fn) / h.off(ev, fn?): 'saved' (record) / 'list' ( 列表可能變了 ) / 'current' ({id, title}) / 'error' (Error)
 //   'folder' ({op: 'add' | 'update' | 'rename' | 'remove', name, to?, records?}) 資料夾變了 ( 接後端用 )
 export function createHistory(rt, opt) {
   opt = opt || {};
@@ -423,6 +423,7 @@ export function createHistory(rt, opt) {
       return h;
     },
     on: function(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return h; },
+    off: function(ev, fn) { offH(handlers, ev, fn); return h; },
     current: function() { return cur.id; },
     title: function() { return cur.title; },
     // host 的 meta: 給了就合併進這一筆 ( 下次存時寫入 ), 不給就回目前的
@@ -600,7 +601,7 @@ export function createHistory(rt, opt) {
 //
 // conv.send(text, {auto}) -> Promise<{reply, ...}>; 跑著的時候自動變成排隊 ( nudge ), 回 {queued: true}
 // conv.busy() / conv.transcript() / conv.restore(list) / conv.session()
-// conv.on(ev, fn):
+// conv.on(ev, fn) / conv.off(ev, fn?):
 //   'user'        (entry)   使用者的發話進了紀錄 ( 排隊的另有 'queued' )
 //   'delta'       (text)    模型的文字 ( 串流 )
 //   'tool'        (entry)   tool 開始 ( entry.ok 為 null ) 與結束 ( ok: true / false, error: 訊息 ); 同一個 entry 物件
@@ -620,6 +621,12 @@ export function createHistory(rt, opt) {
 //                                             error: 失敗訊息 ( 舊紀錄可能只有 error: true )
 //   error      {message, id, payload}
 //   info       {text, key}
+// 拿掉 on 掛上的 listener ( 不給 fn 就拿掉這個事件全部的 )
+function offH(handlers, ev, fn) {
+  if(!handlers[ev]) { return; }
+  handlers[ev] = fn ? handlers[ev].filter(function(f) { return f !== fn; }) : [];
+}
+
 export function createConversation(rt, opt) {
   opt = opt || {};
   if(!opt.session) { throw new Error('createConversation: opt.session is required'); }
@@ -654,6 +661,7 @@ export function createConversation(rt, opt) {
   }
   const conv = {
     on: function(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return conv; },
+    off: function(ev, fn) { offH(handlers, ev, fn); return conv; },
     session: function() { return opt.session; },
     busy: function() { return busy; },
     transcript: function() { return log.slice(); },
@@ -701,7 +709,8 @@ export function createConversation(rt, opt) {
         onProgress: onProgress
       }).then(function(j) {
         busy = false; turn = null; seg = '';
-        record({role: 'assistant', text: j.reply || ''});
+        // 只有 tool、沒有文字的一輪不留空的 assistant
+        if(j.reply) { record({role: 'assistant', text: j.reply}); }
         emit('reply', j.reply || '');
         emit('busy', false);
         return j;

@@ -2,6 +2,8 @@
 // 並把 chat 協定包成 chat block 用的 transport。
 // 對話歷史 ( 列表、還原、store ): 見 history.js
 export {createHistory, createConversation, memoryStore, indexedDBStore, httpStore, newId, summaryOf, normFolders} from './history.js';
+// 不用 @plotdb/block 的頁面: 一行放一個 chat panel ( 見 panel.js )
+export {createChatPanel} from './panel.js';
 
 const DEFAULTS = {
   api: '/api/agent',

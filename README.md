@@ -119,7 +119,8 @@ chat, view ( `client/block/chat/index.html` ):
 | `thinking` / `working` | Thinking… / Working… | |
 | `noReply` | (no reply) | |
 | `error` | Error: … | `{message}` |
-| `verb.write_file` `verb.edit_file` `verb.read_file` `verb.run_shell` `verb.snapshot` | status-line verbs | |
+| `verb.write_file` `verb.edit_file` `verb.read_file` `verb.run_shell` `verb.snapshot` | tool-line and status-line verbs | |
+| `toolFailed` | tool line error when there is no message | |
 | `phaseWaiting` `phaseThinking` `phaseText` `phaseError` `phaseBetween` | status-line phases | |
 | `tokens` | tokens | |
 | `turn` | this turn … | `{time}` `{calls}` `{out}` |
@@ -173,6 +174,9 @@ them all the same value.
 | `--wagent-border` | header / input / status separators, sandbox stage border | `#eee` / `#f3f3f3` / `#e2e2de` |
 | `--wagent-input-border` | textarea, model menu, sandbox select / button | `#ccc` / `#ddd` |
 | `--wagent-bg` | model menu, sandbox select / button / stage | `#fff` |
+| `--wagent-bg-panel` | the chat panel itself | transparent |
+| `--wagent-tool` | tool lines | `--wagent-muted` |
+| `--wagent-ok` | ✓ on finished tool lines ( failed ones use `--wagent-error` ) | tool colour |
 
 The `rc-*` class names are internal and may change. For your own rules, give the block a class of
 yours with `data.className` ( chat and sandbox ) and style from there.
@@ -189,6 +193,52 @@ yours with `data.className` ( chat and sandbox ) and style from there.
  - `provider` - the provider / model text ( or the "no API key" note )
 
 Hidden means the `hidden` attribute, set by the block. With all four off, the header is hidden too.
+
+`ui.scroll` is how the log follows new content: `'bottom'` ( default ) scrolls to the end;
+`'pin'` puts the message you just sent at the top and lets the reply grow below it without
+moving the view ( `padding-bottom` makes room while the log is short ). Scrolling yourself with
+the wheel or touch releases it until the next message.
+
+The model menu: `data.modelGroup` groups the options - `'provider'` ( default ), `'family'`
+( `claude-opus-5-5` → Claude Opus, `gpt-6.2-sol` → GPT-6 ), or `function({provider, model})`
+returning a group label ( `''` for none ). `data.modelList` shows only some models, in that
+order ( `['gpt-6-luna', 'anthropic/claude-sonnet-5']` ), or is `function(list) -> list`.
+`data.rememberModel: true` ( or a key name; default key `wagent-model` ) keeps the choice in
+localStorage and switches back to it on the next load if the backend still allows it.
+
+Tool calls show as one line each - spinner while running, then ✓ or ✗ - with the verb and a
+hint ( path / command ); click to see the input as JSON and, for a failure, the error. Enter
+while an input method is composing ( Chinese, Japanese ... ) picks the candidate and does not send.
+
+The view's interface is the base's, except `send(text)` also draws your message like typing
+it would ( `{auto: true}` doesn't ). Base events include `tool` ( the raw start / end event )
+and `tool-entry` ( the transcript entry, once at start with `ok: null` and again when it ends,
+the same object ) - for drawing tool lines yourself. `on(ev, fn)` / `off(ev, fn)`.
+
+### A chat panel without @plotdb/block
+
+A page that doesn't use `@plotdb/block` can still have the chat block, in one call:
+
+    const W = await import('/assets/lib/@plotdb/wagent/main/runtime/client.js');
+    const rt = await W.createRuntime({api: '/api/agent'});
+    const panel = await W.createChatPanel(document.getElementById('chat'), {
+      rt, session: 'studio', history,                 // anything else goes to the chat block's data
+      lang: 'zh', ui: {scroll: 'pin'}, modelGroup: 'family', rememberModel: true,
+      historyPanel: {root: document.getElementById('list'), ui: {folders: false}}   // optional
+    });
+    panel.send('hi');  panel.busy();  panel.on('reply', fn);  panel.off('reply', fn);
+    panel.chat;  panel.history;  await panel.destroy();
+
+It loads `proxise`, `@plotdb/semver`, `@plotdb/csscope`, `@plotdb/rescope` and `@plotdb/block`
+from `{lib}/<name>/main/index.min.js` ( `lib` defaults to `/assets/lib`, where fedep puts
+them - so list them in your `frontendDependencies` ) unless the page already has them, and
+the blocks from `{lib}/@plotdb/wagent/main/block/`. `marked` and `DOMPurify` come from cdnjs
+unless the page has them; `markdown: {marked, purify}` gives other URLs, `markdown: false`
+shows plain text. `historyPanel` adds a history block ( `root` plus its data; needs `history` ).
+
+The panel fills its root ( `height: 100%` ) and only the message log scrolls. Inside a flex
+or grid layout give the root `min-height: 0`, or it grows with its content. Theme it with the
+variables above. `/panel/` in this repo is a sample page.
 
 ## Chat message formatting
 
@@ -306,7 +356,8 @@ default true ), `lang` / `strings`. Its interface: `refresh()`,
 
 Without the chat block, `createConversation(rt, {session, store, ...})` is the same
 conversation layer: `send(text)`, events ( `user`, `delta`, `tool`, `reply`, `error`, `busy`,
-`progress`, `queued`, `restore` ), `transcript()`, and with a store the history methods on it.
+`progress`, `queued`, `restore` ), `on` / `off`, `transcript()`, and with a store the history methods on it.
+A turn that only ran tools and wrote no text leaves no empty assistant entry.
 Redraw from the list on `restore`. `/history/` in this repo is a sample page.
 
 Long conversations get compacted: `createRuntime({compact: {at, keep, provider, model}})`

@@ -1,6 +1,6 @@
 {
   "name": "@plotdb/wagent",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "description": "agent-compatible editing host: the agent works in a browser-local workspace and can see what it renders",
   "main": "api/index.js",
   "files": [
@@ -24,18 +24,34 @@
   },
   "peerDependencies": {
     "@plotdb/block": ">=5.7.3",
+    "@plotdb/csscope": ">=5.0.4",
     "@plotdb/esh": ">=0.5.1",
+    "@plotdb/rescope": ">=5.0.17",
+    "@plotdb/semver": ">=0.0.4",
     "@zumer/snapdom": ">=2.24.1",
-    "playwright": ">=1.40.0"
+    "playwright": ">=1.40.0",
+    "proxise": ">=1.0.1"
   },
   "peerDependenciesMeta": {
     "@plotdb/block": {
+      "optional": true
+    },
+    "@plotdb/csscope": {
+      "optional": true
+    },
+    "@plotdb/rescope": {
+      "optional": true
+    },
+    "@plotdb/semver": {
       "optional": true
     },
     "@zumer/snapdom": {
       "optional": true
     },
     "playwright": {
+      "optional": true
+    },
+    "proxise": {
       "optional": true
     }
   },
