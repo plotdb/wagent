@@ -1,5 +1,10 @@
 # Change Logs
 
+## v0.11.1
+
+ - tweaks:
+   - 相依套件安全更新 ( dependabot ): body-parser 2.4.0; i18next 以 overrides 升到 ^26.3.4 ( srcbuild 帶進來的, 本 repo 沒用到它的 i18n ); `npm audit fix`
+
 ## v0.11.0
 
  - features:

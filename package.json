@@ -1,6 +1,6 @@
 {
   "name": "@plotdb/wagent",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "agent-compatible editing host: the agent works in a browser-local workspace and can see what it renders",
   "main": "api/index.js",
   "files": [
@@ -66,5 +66,8 @@
       "@zumer/snapdom",
       "@plotdb/sheet"
     ]
+  },
+  "overrides": {
+    "i18next": "^26.3.4"
   }
 }
