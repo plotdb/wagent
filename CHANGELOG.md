@@ -1,5 +1,30 @@
 # Change Logs
 
+## v0.12.0
+
+ - features:
+   - `createChatPanel(root, {rt, ...})` ( `runtime/panel.js`, 由 `runtime/client.js` 匯出 ): 不用 `@plotdb/block` 的頁面一行放一個 chat panel。
+     自己載 block 相依 ( `opt.lib`, 預設 `/assets/lib` ) 與 marked / DOMPurify; `historyPanel` 可再放一個 history block;
+     回 `{send, busy, on, off, chat, history, destroy}`. sample `/panel/`
+   - chat block: tool 一個一行 ( 轉圈 → ✓ / ✗ ), 點開看參數 JSON 與錯誤訊息; base 多 `tool-entry` 事件 ( transcript 的那筆, 開始與結束各一次 )
+   - chat block: `ui.scroll: 'pin'` 送出的那則釘在上方, 回覆往下長; 使用者自己捲了就放開
+   - chat block: 模型選單 `data.modelGroup` ( `'provider'` / `'family'` / function ) 分組、`data.modelList` 篩選排序、
+     `data.rememberModel` 記在 localStorage
+   - chat block: interface 的 `send(text)` 會畫出使用者那則 ( 跟打字一樣 ); base 與 interface 多 `off(ev, fn)`
+   - `createConversation` / `createHistory` 多 `off(ev, fn)`
+   - CSS 變數 `--wagent-bg-panel`、`--wagent-tool`、`--wagent-ok`
+ - fixes:
+   - 輸入法選字中按 Enter 不再送出 ( `isComposing`, 舊版 Safari 的 keyCode 229 )
+   - 只有 tool、沒有文字的一輪不再寫入空的 assistant 紀錄, 畫面也不補「無回覆」; 還原時略過舊紀錄裡空的
+   - chat panel 放在 flex / grid 裡不會被內容撐高 ( `min-height: 0` )
+ - tweaks:
+   - proxise / `@plotdb/semver` / `@plotdb/csscope` / `@plotdb/rescope` 列為 optional peerDependencies
+
+## v0.11.1
+
+ - tweaks:
+   - 相依套件安全更新 ( dependabot ): body-parser 2.4.0; i18next 以 overrides 升到 ^26.3.4 ( srcbuild 帶進來的, 本 repo 沒用到它的 i18n ); `npm audit fix`
+
 ## v0.11.0
 
  - features:
