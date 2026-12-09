@@ -51,9 +51,9 @@ html
     .wrap
       h1 wagent samples
       .sub
-        | wagent 把 agent loop 放進瀏覽器的 worker, 後端只是 LLM proxy。下面四個 sample 都是同一套 runtime 和 chat block。
+        | wagent 把 agent loop 放進瀏覽器的 worker, 後端只是 LLM proxy。下面五個 sample 都是同一套 runtime 和 chat block。
         | 前兩個只差在拓樸 (一個 block 或多個), wagent 對兩種都一無所知; 第三個示範一個有領域的應用怎麼把自己講給 agent 聽;
-        | 第四個是 v0.11 新加、可選的對話歷史。
+        | 第四個是 v0.11 新加、可選的對話歷史; 第五個是 v0.12 給不用 @plotdb/block 的頁面的 chat panel。
 
       .grid
         .card
@@ -137,3 +137,28 @@ html
               | 這頁左邊那排 icon 只是測試頁的外殼, 不在 dist 裡。網址加 <code>?store=idb</code> / <code>?store=memory</code> 換 store,
               | 右邊直接顯示 store 裡存了什麼。
             .go: a(href="/history/") 打開 →
+
+        .card
+          a.shot(href="/panel/"): img(src="/assets/img/panel.jpg" alt="panel 截圖" loading="lazy")
+          .body
+            h2
+              a(href="/panel/") panel
+              span.tag.opt 不用 @plotdb/block · v0.12
+            .lead 頁面沒有 @plotdb/block, 一個呼叫就放進 chat panel。
+            p
+              | <code>createChatPanel</code> 自己載 block 需要的函式庫和 marked / DOMPurify, 建好 chat block, 要的話再加一個 history block。
+              | 頁面只要準備一個放 panel 的元素:
+            pre: code
+              | const {createChatPanel} = await import('.../runtime/client.js');
+              | const panel = await createChatPanel(document.getElementById('chat'), {
+              |   rt, history,
+              |   ui: {scroll: 'pin'},  <span class="c">// 送出的那則釘在頂端</span>
+              |   historyPanel: {root: document.getElementById('hist')}  <span class="c">// 選用</span>
+              | });
+              | panel.send('hi');
+            h3 看點
+            ul
+              li 版面是 grid, panel 撐滿欄位, 只有對話紀錄捲動 (root 記得 <code>min-height: 0</code>)
+              li 深色配色全部是 <code>--wagent-*</code> CSS 變數; 工具呼叫一個一行, 轉圈 → ✓ / ✗
+              li 模型選單依系列分組、記住上次選的 (<code>modelGroup</code> / <code>rememberModel</code>)
+            .go: a(href="/panel/") 打開 →
