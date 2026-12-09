@@ -1,5 +1,33 @@
 # Change Logs
 
+## v0.11.0
+
+ - features:
+   - 對話歷史 ( `client/runtime/history.js`, 由 `runtime/client.js` 匯出 ): 列出過去的對話、開舊的接著聊、開新的、刪除
+     - record 格式 v1: `{v, id, title, created, updated, provider, model, turns, session, transcript, meta}`,
+       每輪結束存一筆; id 為 `[A-Za-z0-9_-]{1,64}` ( `c_<時間>_<亂數>` )
+     - store 介面 `{list({limit}), load(id), save(id, record), remove(id)}`; 內建 `indexedDBStore` ( 預設 )、
+       `memoryStore`、`httpStore` ( REST: `GET ?limit` / `GET :id` / `PUT :id` / `DELETE :id` )
+     - `createHistory(rt, {store, images, title})`: 標題預設取第一句, `title: {provider, model}` 請模型取一次
+     - `createConversation(rt, {session, store})`: 不依賴 block 的對話層 ( 事件 + 給人看的紀錄 ), 給自己畫畫面的 host
+     - `update(id, {title, pinned, folder, meta})` / `rename` / `fork` ( 分支: 複製成新的一筆, 記 `forkOf` );
+       record 多選填的 `pinned`、`folder` ( 一層 )、`forkOf`
+     - 資料夾: `folders()` / `addFolder(name, {locked, meta})` / `lockFolder` / `renameFolder` ( 紀錄跟著改, 同名合併 ) /
+       `removeFolder(name, {records: 'keep' | 'delete'})`; 空資料夾也留著. store 選用 `folders()` / `saveFolders(list)` /
+       `moveFolder(from, to)` ( 接後端一次搬完 ), `httpStore({folders: true})` 走 `GET / PUT {url}/_folders`; `folder` 事件
+   - history block ( `block/history/index.html` ): 獨立的歷史 panel —— 新對話、搜尋、釘選 / 資料夾分組、點了開啟、
+     ⋯ 選單 ( 重新命名、分支、釘選、移到資料夾、刪除; 可自訂與擴充 `data.actions` );
+     「＋ 資料夾」新增、資料夾 ⋯ 選單改名 / 刪除 ( `data.folderActions` 可擴充 ); 鎖住的資料夾 ( 🔒 ) 使用者不能改名、刪除、搬進搬出,
+     `ui.folderEdit: false` 全部鎖住
+   - chat block: `data.history` 給了, 預設 view 的 header 多「歷史 ▾」「＋ 新對話」 ( 可用 `ui.history` / `ui.newChat`
+     分別關掉 ); base 多 `history()`
+   - chat block: 沒接 sandbox 的純對話用新的問候語 `greetChat` ( 「您好!有什麼我能幫您的嗎?」 ), 不再提 block
+   - transcript 的 tool 紀錄多 `input` ( 長字串截斷 )、`ok`、`error` ( 失敗訊息; 舊紀錄的 `error: true` 照樣能還原 )
+   - `rt.llm(provider, body)`: 從主執行緒經 proxy 呼叫一次模型; `rt.api`
+ - tweaks:
+   - sample `/history/` ( server.js 的 `/api/chats` 存在 `logs/chats/`, 資料夾清單 `logs/chat-folders.json` ); `test/history.mjs`
+   - samples 首頁改成大卡片: 截圖 ( `web/static/assets/img/` ) 與較完整的說明, history 卡片附最簡用法
+
 ## v0.10.0
 
  - features:

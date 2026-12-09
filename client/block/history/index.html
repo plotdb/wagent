@@ -1,0 +1,518 @@
+<div>
+  <div class="rc-hist-head">
+    <div class="rc-hist-btns">
+      <button class="rc-hist-new" type="button"></button>
+      <button class="rc-hist-newfolder" type="button"></button>
+    </div>
+    <input class="rc-hist-search" type="search">
+  </div>
+  <div class="rc-hist-note" hidden></div>
+  <div class="rc-hist-list"></div>
+  <style>
+    /* 主題變數同 chat ( --wagent-*, 見 README「Theming」 ) */
+    :scope { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: var(--wagent-font-size, 13px); color: var(--wagent-text, #222); background: var(--wagent-bg, #fff); }
+    .rc-hist-head { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-bottom: 1px solid var(--wagent-border, #eee); }
+    .rc-hist-head[hidden], .rc-hist-btns[hidden], .rc-hist-new[hidden], .rc-hist-newfolder[hidden], .rc-hist-search[hidden] { display: none; }
+    .rc-hist-btns { display: flex; gap: 6px; }
+    .rc-hist-btns .rc-hist-new { flex: 1; }
+    .rc-hist-newfolder { flex: none; padding: 7px 10px; border: 1px solid var(--wagent-input-border, #ddd); border-radius: var(--wagent-radius, 6px); background: var(--wagent-bg, #fff); color: var(--wagent-muted, #666); cursor: pointer; font-size: inherit; }
+    .rc-hist-newfolder:hover { border-color: var(--wagent-accent, #2b6cb0); color: var(--wagent-text, #222); }
+    .rc-hist-new { padding: 7px 10px; border: 1px solid var(--wagent-input-border, #ddd); border-radius: var(--wagent-radius, 6px); background: var(--wagent-bg, #fff); color: var(--wagent-text, #222); cursor: pointer; text-align: left; font-size: inherit; }
+    .rc-hist-new:hover { border-color: var(--wagent-accent, #2b6cb0); }
+    .rc-hist-new:disabled { opacity: .5; cursor: default; }
+    .rc-hist-search { padding: 5px 8px; border: 1px solid var(--wagent-input-border, #ddd); border-radius: var(--wagent-radius, 6px); font-size: 12px; background: var(--wagent-bg, #fff); color: var(--wagent-text, #222); }
+    .rc-hist-note { margin: 6px 10px 0; padding: 5px 8px; border-radius: 4px; font-size: 12px; background: var(--wagent-bg-error, #fdecea); color: var(--wagent-error, #b3261e); }
+    .rc-hist-note[hidden] { display: none; }
+    .rc-hist-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+    .rc-hist-group { margin-bottom: 6px; }
+    .rc-hist-gh { position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 6px 3px; font-size: 11px; font-weight: 600; color: var(--wagent-muted, #888); cursor: default; user-select: none; border-radius: 4px; }
+    .rc-hist-gh.folder { cursor: pointer; }
+    .rc-hist-gh.folder:hover { background: rgba(0,0,0,.04); }
+    .rc-hist-gh .gn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rc-hist-gh .n { font-weight: 400; }
+    .rc-hist-gh .lk { font-weight: 400; font-size: 10px; }
+    .rc-hist-gh .sp { flex: 1; }
+    .rc-hist-gh .more { border: 0; background: none; color: var(--wagent-muted, #999); cursor: pointer; padding: 0 4px; border-radius: 3px; font-size: 14px; line-height: 1; visibility: hidden; }
+    .rc-hist-gh:hover .more, .rc-hist-gh.menu-open .more { visibility: visible; }
+    .rc-hist-gh .more:hover { background: rgba(0,0,0,.08); color: var(--wagent-text, #222); }
+    .rc-hist-gh input, .rc-hist-newrow input { flex: 1; min-width: 0; font-size: 12px; font-weight: 400; padding: 2px 4px; border: 1px solid var(--wagent-accent, #2b6cb0); border-radius: 3px; background: var(--wagent-bg, #fff); color: var(--wagent-text, #222); }
+    .rc-hist-newrow { display: flex; padding: 4px 6px; }
+    .rc-hist-fempty { padding: 2px 8px 6px 20px; font-size: 11.5px; color: var(--wagent-muted, #aaa); }
+    .rc-hist-item { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+    .rc-hist-item:hover { background: rgba(0,0,0,.05); }
+    .rc-hist-item.current { background: rgba(43,108,176,.12); }
+    .rc-hist-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rc-hist-item .w { flex: none; color: var(--wagent-muted, #999); font-size: 11px; white-space: nowrap; }
+    .rc-hist-item .more { flex: none; border: 0; background: none; color: var(--wagent-muted, #999); cursor: pointer; padding: 0 4px; border-radius: 3px; font-size: 14px; line-height: 1; visibility: hidden; }
+    .rc-hist-item:hover .more, .rc-hist-item.menu-open .more { visibility: visible; }
+    .rc-hist-item .more:hover { background: rgba(0,0,0,.08); color: var(--wagent-text, #222); }
+    .rc-hist-item input { flex: 1; min-width: 0; font-size: inherit; padding: 2px 4px; border: 1px solid var(--wagent-accent, #2b6cb0); border-radius: 3px; background: var(--wagent-bg, #fff); color: var(--wagent-text, #222); }
+    .rc-hist-menu { position: absolute; right: 4px; top: 100%; z-index: 5; min-width: 140px; padding: 4px; background: var(--wagent-bg, #fff); border: 1px solid var(--wagent-border, #ddd); border-radius: var(--wagent-radius, 6px); box-shadow: 0 6px 20px rgba(0,0,0,.14); }
+    .rc-hist-menu button { display: block; width: 100%; text-align: left; padding: 5px 8px; border: 0; border-radius: 4px; background: none; color: var(--wagent-text, #222); cursor: pointer; font-size: 12.5px; }
+    .rc-hist-menu button:hover { background: rgba(0,0,0,.06); }
+    .rc-hist-menu button.danger { color: var(--wagent-error, #b3261e); }
+    .rc-hist-menu button.danger.confirm { background: var(--wagent-error, #b3261e); color: #fff; }
+    .rc-hist-empty { padding: 16px 8px; text-align: center; color: var(--wagent-muted, #999); font-size: 12px; }
+  </style>
+  <script type="@plotdb/block">
+    // 對話歷史 panel: 列出 createHistory ( runtime/history.js ) 的紀錄, 開新對話、開啟、各種操作.
+    // 跟 chat 是分開的 block —— 同一個 history 物件傳給兩邊, 狀態 ( 目前是哪一筆、列表變了 ) 靠 history 的事件同步.
+    //
+    // data:
+    //   history   必要. createHistory(rt, {...}) 的結果
+    //   actions   對話 ⋯ 選單的操作, 依序. 字串是內建的: 'rename' | 'fork' | 'pin' | 'folder' | 'delete';
+    //             物件是自訂的 {name, label, danger?, show?(item), run(item, ctx)}, ctx = {history, open(id), note(text)}.
+    //             預設全部內建的; 開啟 ( 點那一列 ) 一律有. 給 [] 就沒有選單
+    //   folderActions  資料夾 ⋯ 選單, 依序. 內建 'rename' | 'delete' ( 刪資料夾, 裡面的對話移出 );
+    //             自訂的 {name, label, danger?, show?(folder), run(folder, ctx)}, folder = {name, locked?, meta?, count}.
+    //             預設全部內建的; 鎖住的資料夾 ( locked ) 不出現內建的, 自訂的照 show 決定
+    //   ui        {new: true, search: true, folders: true, folderEdit: true}
+    //             要不要顯示新對話鈕、搜尋、資料夾分組; folderEdit: false = 使用者不能新增 / 改名 / 刪除資料夾
+    //             ( 全部鎖住. 只鎖某幾個用 history.lockFolder(name) ). 鎖住的資料夾也不能把對話搬進搬出
+    //   limit     列幾筆 ( 傳給 store.list, 預設 200 )
+    //   openFork  分支後要不要直接開新的那筆 ( 預設 true )
+    //   lang / strings  字串, 同 chat ( data.strings > data.lang > block i18n > 內建 en )
+    //
+    // interface: {refresh(), on(ev, fn)};  事件 'open' (id) / 'new' / 'action' ({name, item} 或資料夾的 {name, folder}) / 'error' (Error)
+    var ZH = {
+      newChat: '＋ 新對話',
+      search: '搜尋對話',
+      empty: '還沒有對話',
+      noMatch: '沒有符合的對話',
+      pinned: '釘選',
+      recent: '對話',
+      untitled: '( 未命名 )',
+      more: '更多操作',
+      rename: '重新命名',
+      fork: '分支 ( 複製一份 )',
+      pin: '釘選',
+      unpin: '取消釘選',
+      folder: '移到資料夾…',
+      folderPlaceholder: '資料夾名稱 ( 空白 = 移出 )',
+      newFolder: '＋ 資料夾',
+      newFolderTitle: '新增資料夾',
+      newFolderPlaceholder: '資料夾名稱',
+      folderMore: '資料夾操作',
+      folderRename: '重新命名',
+      folderDelete: '刪除資料夾',
+      confirmFolderDelete: '確定? 裡面的對話會移出',
+      folderEmpty: '( 空的 )',
+      folderLocked: '「{name}」已鎖定',
+      locked: '已鎖定',
+      'delete': '刪除',
+      confirmDelete: '確定刪除?',
+      forkSuffix: ' ( 分支 )',
+      busy: 'agent 還在做事, 等它做完再切換對話',
+      failed: '出錯了: {message}',
+      ago: {now: '剛剛', m: '{n} 分鐘', h: '{n} 小時', d: '{n} 天'}
+    };
+    var I18N = {
+      en: {
+        newChat: '+ New chat',
+        search: 'Search chats',
+        empty: 'No conversations yet',
+        noMatch: 'No matching conversations',
+        pinned: 'Pinned',
+        recent: 'Chats',
+        untitled: '( untitled )',
+        more: 'More actions',
+        rename: 'Rename',
+        fork: 'Branch ( make a copy )',
+        pin: 'Pin',
+        unpin: 'Unpin',
+        folder: 'Move to folder…',
+        folderPlaceholder: 'Folder name ( empty = remove )',
+        newFolder: '+ Folder',
+        newFolderTitle: 'New folder',
+        newFolderPlaceholder: 'Folder name',
+        folderMore: 'Folder actions',
+        folderRename: 'Rename',
+        folderDelete: 'Delete folder',
+        confirmFolderDelete: 'Sure? Its chats are moved out',
+        folderEmpty: '( empty )',
+        folderLocked: '"{name}" is locked',
+        locked: 'Locked',
+        'delete': 'Delete',
+        confirmDelete: 'Delete?',
+        forkSuffix: ' ( branch )',
+        busy: 'The agent is still working; switch conversations once it is done',
+        failed: 'Something went wrong: {message}',
+        ago: {now: 'now', m: '{n}m', h: '{n}h', d: '{n}d'}
+      },
+      zh: ZH,
+      'zh-TW': ZH
+    };
+    // 字串: data.strings > data.lang > block i18n > 內建 en ( 同 chat base 的 translator, 這裡是精簡版 )
+    function translator(o) {
+      function pick(table, key) {
+        var v = table;
+        String(key).split('.').forEach(function(k) { v = v == null ? v : v[k]; });
+        return typeof v === 'string' ? v : null;
+      }
+      function fill(s, p) {
+        return p ? String(s).replace(/\{(\w+)\}/g, function(m, k) { return p[k] != null ? String(p[k]) : m; }) : s;
+      }
+      return function(key, p) {
+        var v = o.strings && o.strings[key];
+        if(v != null) { return typeof v === 'function' ? String(v(p || {})) : fill(v, p); }
+        v = null;
+        if(o.lang) { var l = String(o.lang); v = pick(I18N[l] || I18N[l.split('-')[0]] || I18N.en, key); }
+        else if(typeof o.t === 'function') {
+          try { v = o.t(key); } catch(e) { v = null; }
+          if(typeof v !== 'string' || v === key || !v) { v = null; }
+        }
+        if(v == null) { v = pick(I18N.en, key); }
+        return v == null ? key : fill(v, p);
+      };
+    }
+    var BUILTIN = ['rename', 'fork', 'pin', 'folder', 'delete'];
+    var FBUILTIN = ['rename', 'delete'];
+    function actionList(list, builtin) {
+      return (list || builtin).map(function(a) { return typeof a === 'string' ? {name: a, builtin: true} : a; })
+        .filter(function(a) { return a && a.name && (!a.builtin || builtin.indexOf(a.name) >= 0); });
+    }
+    module.exports = {
+      pkg: {
+        name: 'history',
+        version: 'main',
+        description: '對話歷史 panel: 新對話、列表 ( 釘選 / 資料夾 / 搜尋 )、開啟與操作',
+        i18n: I18N
+      },
+      init: function(opt) {
+        var self = this;
+        var root = opt.root;
+        var d = opt.data || {};
+        var h = d.history;
+        if(!h) { throw new Error('history block: data.history is required ( createHistory(rt, {...}) )'); }
+        var t = translator({strings: d.strings || null, lang: d.lang || null, t: opt.t || (opt.i18n && opt.i18n.t) || null});
+        var ui = Object.assign({'new': true, search: true, folders: true, folderEdit: true}, d.ui || {});
+        var actions = actionList(d.actions, BUILTIN);
+        var factions = ui.folders ? actionList(d.folderActions, FBUILTIN) : [];
+        var handlers = {};
+        function emit(ev, v) { (handlers[ev] || []).forEach(function(fn) { try { fn(v); } catch(e) { console.error(e); } }); }
+
+        var listEl = root.querySelector('.rc-hist-list');
+        var newBtn = root.querySelector('.rc-hist-new');
+        var newFolderBtn = root.querySelector('.rc-hist-newfolder');
+        var searchEl = root.querySelector('.rc-hist-search');
+        var noteEl = root.querySelector('.rc-hist-note');
+        newBtn.textContent = t('newChat');
+        newBtn.hidden = !ui['new'];
+        searchEl.placeholder = t('search');
+        searchEl.hidden = !ui.search;
+        newFolderBtn.textContent = t('newFolder');
+        newFolderBtn.title = t('newFolderTitle');
+        newFolderBtn.hidden = !(ui.folders && ui.folderEdit);
+        root.querySelector('.rc-hist-btns').hidden = newBtn.hidden && newFolderBtn.hidden;
+        root.querySelector('.rc-hist-head').hidden = !(ui['new'] || ui.search || !newFolderBtn.hidden);
+
+        var items = [];
+        var folderList = [];     // h.folders(): [{name, locked?, meta?, count}]
+        var collapsed = {};      // 收起來的資料夾
+        var editing = null;      // {id, kind: 'rename' | 'folder'} 正在 inline 編輯的那一列; {folder, kind: 'frename'} 資料夾名; {kind: 'fnew'} 新資料夾
+        var menuFor = null;      // 開著選單的: 對話 id 或 'f:' + 資料夾名
+        var noteTimer = null;
+        function note(text) {
+          noteEl.textContent = text;
+          noteEl.hidden = false;
+          clearTimeout(noteTimer);
+          noteTimer = setTimeout(function() { noteEl.hidden = true; }, 4000);
+        }
+        function fail(e) {
+          var m = (e && e.message) || String(e);
+          note(/busy/.test(m) ? t('busy') : t('failed', {message: m}));
+          emit('error', e);
+        }
+        function ago(ms) {
+          var s = (Date.now() - ms) / 1000;
+          if(s < 60) { return t('ago.now'); }
+          if(s < 3600) { return t('ago.m', {n: Math.floor(s / 60)}); }
+          if(s < 86400) { return t('ago.h', {n: Math.floor(s / 3600)}); }
+          if(s < 86400 * 30) { return t('ago.d', {n: Math.floor(s / 86400)}); }
+          return new Date(ms).toLocaleDateString();
+        }
+        function open(id) {
+          if(id === h.current()) { return Promise.resolve(); }
+          return h.open(id).then(function() { emit('open', id); }, fail);
+        }
+        var ctx = {history: h, open: open, note: note, refresh: function() { return refresh(); }};
+        // 對話能不能搬: 資料夾鎖住的不行 ( 搬出 )
+        function canMove(it) { return !(it.folder && folderList.some(function(f) { return f.name === it.folder && f.locked; })); }
+
+        // ── 操作 ──
+        function runAction(a, it) {
+          menuFor = null;
+          emit('action', {name: a.name, item: it});
+          if(!a.builtin) {
+            return Promise.resolve().then(function() { return a.run(it, ctx); }).catch(fail).then(draw);
+          }
+          if(a.name === 'rename' || a.name === 'folder') { editing = {id: it.id, kind: a.name}; return draw(); }
+          if(a.name === 'pin') { return h.update(it.id, {pinned: !it.pinned}).catch(fail); }
+          if(a.name === 'fork') {
+            return h.fork(it.id, {suffix: t('forkSuffix')}).then(function(c) {
+              if(d.openFork !== false) { return open(c.id); }
+            }).catch(fail);
+          }
+          if(a.name === 'delete') { return h.remove(it.id).catch(fail); }
+        }
+        function label(a, it) {
+          if(!a.builtin) { return typeof a.label === 'function' ? a.label(it) : (a.label || a.name); }
+          if(a.name === 'pin') { return t(it.pinned ? 'unpin' : 'pin'); }
+          return t(a.name);
+        }
+        // 資料夾的操作
+        function runFolderAction(a, f) {
+          menuFor = null;
+          emit('action', {name: a.name, folder: f});
+          if(!a.builtin) {
+            return Promise.resolve().then(function() { return a.run(f, ctx); }).catch(fail).then(draw);
+          }
+          if(a.name === 'rename') { editing = {folder: f.name, kind: 'frename'}; return draw(); }
+          if(a.name === 'delete') { return h.removeFolder(f.name).catch(fail); }
+        }
+        // ⋯ 選單 ( 對話與資料夾共用 ). 內建的 delete 要按兩次 ( 不用 confirm() 對話框 )
+        function menu(list, subject, el, labelOf, run, confirmText) {
+          var m = document.createElement('div');
+          m.className = 'rc-hist-menu';
+          list.forEach(function(a) {
+            if(a.show && !a.show(subject)) { return; }
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = labelOf(a, subject);
+            if(a.name === 'delete' || a.danger) { b.className = 'danger'; }
+            b.onclick = function(e) {
+              e.stopPropagation();
+              if(a.name === 'delete' && a.builtin && !b.classList.contains('confirm')) {
+                b.classList.add('confirm');
+                b.textContent = confirmText;
+                return;
+              }
+              run(a, subject);
+            };
+            m.appendChild(b);
+          });
+          if(m.childNodes.length) { el.appendChild(m); }
+        }
+        function itemActions(it) {
+          return actions.filter(function(a) { return !(a.builtin && a.name === 'folder' && !canMove(it)); });
+        }
+        function folderActionsOf(f) {
+          return factions.filter(function(a) { return !(a.builtin && (f.locked || !ui.folderEdit)); });
+        }
+        function flabel(a, f) {
+          if(!a.builtin) { return typeof a.label === 'function' ? a.label(f) : (a.label || a.name); }
+          return t(a.name === 'rename' ? 'folderRename' : 'folderDelete');
+        }
+        // 一個 inline 輸入框: Enter 存, Esc 取消; 離開時 blurSave 決定存不存
+        function inlineInput(value, placeholder, blurSave, onDone) {
+          var inp = document.createElement('input');
+          inp.value = value || '';
+          if(placeholder) { inp.placeholder = placeholder; }
+          var done = false;
+          function finish(save) {
+            if(done) { return; }
+            done = true;
+            editing = null;
+            if(!save) { return draw(); }
+            onDone(inp.value);
+          }
+          inp.onkeydown = function(e) {
+            if(e.isComposing) { return; }
+            if(e.key === 'Enter') { e.preventDefault(); finish(true); }
+            if(e.key === 'Escape') { finish(false); }
+          };
+          inp.onblur = function() { finish(blurSave); };
+          inp.onclick = function(e) { e.stopPropagation(); };
+          setTimeout(function() { inp.focus(); inp.select(); }, 0);
+          return inp;
+        }
+        // inline 編輯 ( 重新命名 / 資料夾 ): Enter 存, Esc 或離開取消
+        function editor(it, row) {
+          var kind = editing.kind;
+          var inp = inlineInput(kind === 'rename' ? it.title : it.folder, kind === 'folder' ? t('folderPlaceholder') : null,
+            kind !== 'folder', function(v) {
+              if(kind === 'rename') { return h.update(it.id, {title: v}).catch(fail); }
+              var name = String(v || '').replace(/\s+/g, ' ').trim();
+              // 搬進鎖住的資料夾不行; folderEdit 關掉時也不能搬進一個還沒有的 ( 等於新增資料夾 )
+              if(name && folderList.some(function(f) { return f.name === name && f.locked; })) { note(t('folderLocked', {name: name})); return draw(); }
+              if(name && !ui.folderEdit && !folderList.some(function(f) { return f.name === name; })) { return draw(); }
+              h.update(it.id, {folder: name}).catch(fail);
+            });
+          if(kind === 'folder') {
+            var dl = document.createElement('datalist');
+            dl.id = 'rc-hist-folders-' + Math.random().toString(36).slice(2, 8);
+            folderList.forEach(function(f) {
+              if(f.locked) { return; }
+              var o = document.createElement('option'); o.value = f.name; dl.appendChild(o);
+            });
+            row.appendChild(dl);
+            inp.setAttribute('list', dl.id);
+          }
+          row.insertBefore(inp, row.firstChild);
+        }
+
+        // ── 畫列表 ──
+        function rowOf(it) {
+          var row = document.createElement('div');
+          row.className = 'rc-hist-item' + (it.id === h.current() ? ' current' : '') + (menuFor === it.id ? ' menu-open' : '');
+          row.title = it.title || '';
+          if(editing && editing.id === it.id) {
+            editor(it, row);
+          } else {
+            var tt = document.createElement('span');
+            tt.className = 't';
+            tt.textContent = it.title || t('untitled');
+            row.appendChild(tt);
+          }
+          var w = document.createElement('span');
+          w.className = 'w';
+          w.textContent = ago(it.updated || it.created || Date.now());
+          row.appendChild(w);
+          var acts = itemActions(it);
+          if(acts.length) {
+            var more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'more';
+            more.textContent = '⋯';
+            more.title = t('more');
+            more.onclick = function(e) {
+              e.stopPropagation();
+              menuFor = menuFor === it.id ? null : it.id;
+              draw();
+            };
+            row.appendChild(more);
+            if(menuFor === it.id) { menu(acts, it, row, label, runAction, t('confirmDelete')); }
+          }
+          row.onclick = function() {
+            if(editing) { return; }
+            menuFor = null;
+            open(it.id).then(draw);
+          };
+          return row;
+        }
+        function span(cls, text) {
+          var e = document.createElement('span');
+          e.className = cls;
+          e.textContent = text;
+          return e;
+        }
+        // f: 資料夾 ( 沒有 = 釘選 / 對話這種固定的分組 ); total: 標題上的數字 ( 資料夾含釘選在上面的 )
+        function group(title, list, f, total) {
+          if(total == null) { total = list.length; }
+          var key = f ? f.name : null;
+          var g = document.createElement('div');
+          g.className = 'rc-hist-group';
+          if(title) {
+            var gh = document.createElement('div');
+            var mk = f ? 'f:' + f.name : null;
+            gh.className = 'rc-hist-gh' + (f ? ' folder' : '') + (mk && menuFor === mk ? ' menu-open' : '');
+            if(f) { gh.appendChild(span('', collapsed[key] ? '▸' : '▾')); }
+            if(f && editing && editing.kind === 'frename' && editing.folder === f.name) {
+              gh.appendChild(inlineInput(f.name, null, true, function(v) {
+                if(String(v || '').trim() && v.trim() !== f.name) { h.renameFolder(f.name, v).catch(fail); } else { draw(); }
+              }));
+            } else {
+              gh.appendChild(span('gn', title));
+              gh.appendChild(span('n', '(' + total + ')'));
+              if(f && f.locked) { var lk = span('lk', '🔒'); lk.title = t('locked'); gh.appendChild(lk); }
+              gh.appendChild(span('sp', ''));
+              var facts = f ? folderActionsOf(f) : [];
+              if(facts.length) {
+                var more = document.createElement('button');
+                more.type = 'button';
+                more.className = 'more';
+                more.textContent = '⋯';
+                more.title = t('folderMore');
+                more.onclick = function(e) {
+                  e.stopPropagation();
+                  menuFor = menuFor === mk ? null : mk;
+                  draw();
+                };
+                gh.appendChild(more);
+                if(menuFor === mk) { menu(facts, f, gh, flabel, runFolderAction, t('confirmFolderDelete')); }
+              }
+            }
+            if(f) { gh.onclick = function() { if(editing) { return; } collapsed[key] = !collapsed[key]; draw(); }; }
+            g.appendChild(gh);
+          }
+          if(!(key && collapsed[key])) {
+            list.forEach(function(it) { g.appendChild(rowOf(it)); });
+            if(f && !total) { g.appendChild(span('rc-hist-fempty', t('folderEmpty'))); }
+          }
+          listEl.appendChild(g);
+        }
+        function draw() {
+          var q = searchEl.value.trim().toLowerCase();
+          var shown = q ? items.filter(function(it) {
+            return String(it.title || '').toLowerCase().indexOf(q) >= 0 || String(it.folder || '').toLowerCase().indexOf(q) >= 0;
+          }) : items;
+          listEl.innerHTML = '';
+          if(editing && editing.kind === 'fnew') {
+            var nr = document.createElement('div');
+            nr.className = 'rc-hist-newrow';
+            nr.appendChild(inlineInput('', t('newFolderPlaceholder'), false, function(v) {
+              if(String(v || '').trim()) { h.addFolder(v).catch(fail); } else { draw(); }
+            }));
+            listEl.appendChild(nr);
+          }
+          var showFolders = ui.folders ? folderList.filter(function(f) {
+            return !q || f.name.toLowerCase().indexOf(q) >= 0 || shown.some(function(it) { return it.folder === f.name && !it.pinned; });
+          }) : [];
+          if(!shown.length && !showFolders.length) {
+            var em = document.createElement('div');
+            em.className = 'rc-hist-empty';
+            em.textContent = t(q ? 'noMatch' : 'empty');
+            listEl.appendChild(em);
+            return;
+          }
+          var pinned = shown.filter(function(it) { return it.pinned; });
+          var rest = shown.filter(function(it) { return !it.pinned; });
+          if(pinned.length) { group(t('pinned'), pinned); }
+          if(ui.folders) {
+            showFolders.forEach(function(f) {
+              var n = shown.filter(function(it) { return it.folder === f.name; }).length;
+              group(f.name, rest.filter(function(it) { return it.folder === f.name; }), f, n);
+            });
+            rest = rest.filter(function(it) { return !it.folder; });
+          }
+          if(rest.length) { group(pinned.length || showFolders.length ? t('recent') : null, rest); }
+        }
+        function refresh() {
+          return h.list({limit: d.limit || 200}).then(function(l) {
+            items = l || [];
+            return ui.folders && h.folders ? h.folders({items: items}) : [];
+          }).then(function(fl) { folderList = fl || []; draw(); }, fail);
+        }
+
+        newBtn.onclick = function() {
+          h['new']().then(function() { emit('new'); draw(); }, fail);
+        };
+        newFolderBtn.onclick = function() {
+          menuFor = null;
+          editing = {kind: 'fnew'};
+          draw();
+        };
+        searchEl.addEventListener('input', draw);
+        // 點選單以外的地方收起來
+        this.onDocClick = function(e) {
+          if(menuFor && !root.contains(e.target)) { menuFor = null; draw(); }
+        };
+        document.addEventListener('click', this.onDocClick);
+        h.on('list', refresh);
+        h.on('current', draw);
+        // 相對時間每分鐘重算
+        this.ticker = setInterval(function() { if(!editing && !menuFor) { draw(); } }, 60000);
+        refresh();
+        this.itf = {
+          refresh: refresh,
+          on: function(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return self.itf; }
+        };
+      },
+      destroy: function() {
+        if(this.onDocClick) { document.removeEventListener('click', this.onDocClick); }
+        if(this.ticker) { clearInterval(this.ticker); }
+      },
+      interface: function() { return this.itf; }
+    };
+  </script>
+</div>

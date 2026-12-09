@@ -1,5 +1,8 @@
 // 主執行緒 client: 建 agent worker, 以 esh connectShell 取得 shell/io,
 // 並把 chat 協定包成 chat block 用的 transport。
+// 對話歷史 ( 列表、還原、store ): 見 history.js
+export {createHistory, createConversation, memoryStore, indexedDBStore, httpStore, newId, summaryOf, normFolders} from './history.js';
+
 const DEFAULTS = {
   api: '/api/agent',
   worker: '/assets/lib/@plotdb/wagent/main/runtime/agent-worker.js',
@@ -62,6 +65,7 @@ export function createRuntime(opt) {
     (o.maxImages ? `&maxImages=${encodeURIComponent(o.maxImages)}` : '') +
     (o.lang ? `&lang=${encodeURIComponent(o.lang)}` : '');
   const worker = new Worker(url, {type: 'module'});
+  let curHeaders = o.headers || {};
   const prefix = `c${Math.random().toString(36).slice(2, 8)}-`;
   let seq = 0;
   const pending = {};
@@ -303,8 +307,22 @@ export function createRuntime(opt) {
         // 換掉打到 api 的 header。token 會過期 (session 重生、CSRF 換一輪),
         // 所以不能只在建 runtime 時給一次。
         setHeaders: function(h) {
+          curHeaders = h || {};
           worker.postMessage({type: 'headers-set', headers: h || {}});
         },
+        // 從主執行緒經 llm proxy 呼叫一次模型 ( 不進對話、沒有 tool ): 例如歷史的取標題.
+        // body 是該 provider 的原生格式; 回應 json, 非 2xx reject
+        llm: function(provider, body) {
+          return fetch(`${o.api}/llm/${provider}`, {
+            method: 'POST',
+            headers: Object.assign({'content-type': 'application/json'}, curHeaders),
+            body: JSON.stringify(body)
+          }).then(function(r) {
+            if(!r.ok) { return r.text().then(function(t) { throw new Error(`llm ${provider}: ${r.status} ${t.slice(0, 200)}`); }); }
+            return r.json();
+          });
+        },
+        api: o.api,
         devices: o.devices || [],
         // agent 的可見範圍。應用層決定 — 它才知道編輯對象是什麼。
         // 注意縮到單一 block 目錄後 agent 就建不了新 block、也看不到 workspace 層的 device。

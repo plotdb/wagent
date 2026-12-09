@@ -26,7 +26,7 @@ module.exports = {
   pkg: {
     name: 'host-chat', version: 'main',
     extend: {name: '@plotdb/wagent', path: 'block/chat/index.html'},
-    i18n: {en: {send: 'X-SEND', greetNew: 'X-HELLO {nothing}'}, 'zh-TW': {send: 'X-送'}}
+    i18n: {en: {send: 'X-SEND', greetChat: 'X-HELLO {nothing}'}, 'zh-TW': {send: 'X-送'}}
   },
   init: function() {}
 };

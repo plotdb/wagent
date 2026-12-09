@@ -1,0 +1,58 @@
+doctype html
+html
+  head
+    meta(charset="utf-8")
+    meta(name="viewport" content="width=device-width, initial-scale=1")
+    title wagent — 對話歷史 sample
+    script(src="/assets/lib/proxise/main/index.min.js")
+    script(src="/assets/lib/@plotdb/semver/main/index.min.js")
+    script(src="/assets/lib/@plotdb/csscope/main/index.min.js")
+    script(src="/assets/lib/@plotdb/rescope/main/index.min.js")
+    script(src="/assets/lib/@plotdb/block/main/index.min.js")
+    //- chat 的 markdown 轉譯要 marked + DOMPurify ( 缺了退回純文字 )
+    script(src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js")
+    script(src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js")
+    style(type="text/css"): include:stylus index.styl
+  body.show-chat
+    //- 測試頁自己的外殼 ( 不屬於 wagent ): 左邊一排 icon, 一次只開 list 或 chat 其中一個
+    nav#rail
+      button(type="button" data-act="list" title="對話列表")
+        svg(viewBox="0 0 24 24"): path(d="M4 6h16M4 12h16M4 18h10")
+      button(type="button" data-act="chat" title="對話")
+        svg(viewBox="0 0 24 24"): path(d="M4 5h16v11H9l-5 4z")
+      button(type="button" data-act="new" title="新對話 ( history.new() )")
+        svg(viewBox="0 0 24 24"): path(d="M12 5v14M5 12h14")
+      .grow
+      button(type="button" data-act="settings" title="設定")
+        svg(viewBox="0 0 24 24")
+          circle(cx="12" cy="12" r="3")
+          path(d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1")
+    #hist-root.panel
+    #chat-root.panel
+    #about(hidden)
+      .card
+        h2 wagent 測試頁
+        p 這一頁是 @plotdb/wagent 的「對話歷史」測試頁, 不是正式產品。
+        p 左邊的 icon 列是測試頁自己做的外殼, 不在 wagent 的 dist 裡: 列表是 history block ( block/history ), 對話是 chat block ( block/chat ), 兩者共用同一個 createHistory 物件; 「＋」直接呼叫 history.new()。
+        p 資料夾可以自己新增 ( 「＋ 資料夾」)、改名、刪除 ( 刪資料夾時對話會移出 ); 「範例 ( 鎖住 )」是頁面程式用 history.addFolder(name, {locked: true}) 放的, 使用者不能動它。
+        p 每輪結束會存一筆紀錄, 右邊即時顯示 store 裡的內容。store 可從右上角切換 ( http / IndexedDB / memory )。
+        button#about-close(type="button") 關閉
+    .main
+      .bar
+        b 對話歷史
+        |  — 左邊 icon 列切換列表 / 對話 ( 一次一個 )。每輪結束存一筆, 右邊是 store 的內容
+        span.store
+          | store:
+          a(href="?store=http") http ( /api/chats → logs/chats/ )
+          a(href="?store=idb") IndexedDB
+          a(href="?store=memory") memory
+      .inspect
+        .col
+          h3 列表 ( store.list() 的摘要 )
+          #list
+        .col.wide
+          h3 目前這筆 ( store.load(id) ) — session.history 只列長度
+          pre#record
+    script(type="module").
+      window.wagentRuntime = import('/assets/lib/@plotdb/wagent/main/runtime/client.js');
+    script(type="module"): include index.js
