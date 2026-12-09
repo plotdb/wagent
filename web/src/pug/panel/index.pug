@@ -1,0 +1,41 @@
+doctype html
+html
+  head
+    meta(charset="utf-8")
+    meta(name="viewport" content="width=device-width, initial-scale=1")
+    title wagent — chat panel sample
+    //- 沒有任何 @plotdb/block 的 script: createChatPanel 自己載 ( 也自己載 marked / DOMPurify )
+    style(type="text/css").
+      html, body { height: 100%; margin: 0; }
+      body { font: 14px -apple-system, "Helvetica Neue", "PingFang TC", sans-serif; background: #0d0f12; color: #dfe3ea;
+             display: grid; grid-template-columns: 260px 1fr 420px; grid-template-rows: 100%; }
+      aside, main, #chat { min-height: 0; border-left: 1px solid #262a31; }
+      aside { overflow: auto; }
+      main { padding: 24px; color: #8b93a1; }
+      main code { color: #cfd6e2; }
+      /* 主題: chat / history block 都吃這些變數 ( 表見 README「Theming」 ) */
+      .dark {
+        --wagent-bg-panel: #121418; --wagent-bg: #1a1d23; --wagent-text: #dfe3ea; --wagent-muted: #8b93a1;
+        --wagent-border: #262a31; --wagent-input-border: #343a44; --wagent-accent: #4c7bd0;
+        --wagent-bg-user: #2b4d8a; --wagent-bg-assistant: #23272e; --wagent-bg-error: #5a2328; --wagent-error: #ea868f;
+        --wagent-tool: #8ab4ff; --wagent-ok: #75b798;
+      }
+      .dark textarea, .dark select { background: #1a1d23; color: #dfe3ea; }
+  body.dark
+    aside#hist
+    main
+      h2 chat panel
+      p
+        | 這頁沒有載 @plotdb/block, 只呼叫 <code>createChatPanel(root, {rt, history, historyPanel})</code>。
+        | 版面是 grid, panel 撐滿欄位, 只有對話紀錄捲動; 配色全部是 <code>--wagent-*</code> 變數。
+    #chat
+    script(type="module").
+      const W = await import('/assets/lib/@plotdb/wagent/main/runtime/client.js');
+      const rt = await W.createRuntime({api: '/api/agent', mounts: {'/home': {backend: 'memory'}}});
+      const history = W.createHistory(rt, {store: W.memoryStore()});
+      const panel = await W.createChatPanel(document.getElementById('chat'), {
+        rt, history, session: 'panel-sample', lang: 'zh',
+        ui: {autoFix: false, history: false, scroll: 'pin'}, modelGroup: 'family', rememberModel: true,
+        historyPanel: {root: document.getElementById('hist'), ui: {folders: false}}
+      });
+      window.rt = rt; window.panel = panel;

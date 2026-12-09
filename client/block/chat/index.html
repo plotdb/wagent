@@ -27,7 +27,7 @@
     /* 主題: 顏色 / 圓角 / 字級都走 CSS 變數 ( --wagent-* ), 第二個參數是原本的值 —— 沒設變數時外觀與先前相同。
        自訂屬性會沿著 DOM 繼承, host 設在任何祖先元素上即可 ( 表見 README「Theming」 )。
        同一個變數在不同位置的預設值可以不同 ( 例如 --wagent-muted ), 設了之後就統一成一個值 */
-    :scope { display: flex; flex-direction: column; height: 100%; position: relative; }
+    :scope { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; background: var(--wagent-bg-panel, transparent); }
     .rc-chat-header { padding: 12px 16px; border-bottom: 1px solid var(--wagent-border, #eee); display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
     .rc-chat-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .rc-chat-meta { display: flex; align-items: center; gap: 10px; }
@@ -52,12 +52,23 @@
     .rc-chat-hist-item .x.confirm { background: var(--wagent-error, #b3261e); color: #fff; }
     .rc-chat-hist-empty { padding: 10px; color: var(--wagent-muted, #999); text-align: center; }
     .rc-chat-provider { font-size: 11px; color: var(--wagent-muted, #999); white-space: nowrap; }
-    .rc-chat-model { font-size: 11px; color: #555; max-width: 180px; border: 1px solid var(--wagent-input-border, #ddd); border-radius: 4px; background: var(--wagent-bg, #fff); }
-    .rc-chat-log { flex: 1; overflow-y: auto; padding: 12px; }
+    .rc-chat-model { font-size: 11px; color: var(--wagent-muted, #555); max-width: 180px; border: 1px solid var(--wagent-input-border, #ddd); border-radius: 4px; background: var(--wagent-bg, #fff); }
+    .rc-chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
     .rc-msg { margin-bottom: 10px; max-width: 92%; padding: 8px 12px; border-radius: var(--wagent-radius-bubble, 10px); font-size: var(--wagent-font-size, 13.5px); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
     .rc-msg.user { background: var(--wagent-bg-user, var(--wagent-accent, #2b6cb0)); color: var(--wagent-text-user, var(--wagent-accent-text, #fff)); margin-left: auto; }
     .rc-msg.assistant { background: var(--wagent-bg-assistant, #f0f0ec); color: var(--wagent-text, #222); }
     .rc-msg.event { background: transparent; color: var(--wagent-muted, #888); font-size: 12px; padding: 2px 6px; font-family: var(--wagent-mono, Menlo, monospace); }
+    /* tool: 一個 tool 一行, 跑的時候轉圈, 結束換 ✓ / ✗; 點開看參數 ( JSON ) 與錯誤訊息 */
+    .rc-msg.tool { white-space: normal; color: var(--wagent-tool, var(--wagent-muted, #888)); }
+    .rc-msg.tool summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .rc-msg.tool summary::-webkit-details-marker { display: none; }
+    .rc-msg.tool summary .h { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+    .rc-msg.tool .st { flex: none; width: 1em; text-align: center; color: var(--wagent-ok, inherit); }
+    .rc-msg.tool .st.run::before { content: ""; display: inline-block; width: .7em; height: .7em; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: rc-spin .8s linear infinite; vertical-align: -1px; }
+    .rc-msg.tool.fail summary, .rc-msg.tool.fail .st { color: var(--wagent-error, #b3261e); }
+    .rc-msg.tool pre { margin: 4px 0 0 1.4em; padding: 6px 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 4px; font: inherit; color: var(--wagent-text, #444); }
+    .rc-msg.tool .err { margin: 4px 0 0 1.4em; color: var(--wagent-error, #b3261e); white-space: pre-wrap; }
+    @keyframes rc-spin { to { transform: rotate(360deg); } }
     .rc-msg.error { background: var(--wagent-bg-error, #fdecea); color: var(--wagent-error, #b3261e); }
     /* markdown 轉譯的訊息 ( base.render ): html 已經有段落, 不再保留換行 */
     .rc-msg.md { white-space: normal; }
@@ -107,6 +118,7 @@
       noReply: '(無回覆)',
       error: '錯誤: {message}',
       verb: {write_file: '寫入', edit_file: '編輯', read_file: '讀取', run_shell: '執行', snapshot: '截圖'},
+      toolFailed: '失敗',
       phaseWaiting: '等待回應',
       phaseThinking: '思考中',
       phaseText: '回覆中',
@@ -156,6 +168,7 @@
         noReply: '(no reply)',
         error: 'Error: {message}',
         verb: {write_file: 'writing', edit_file: 'editing', read_file: 'reading', run_shell: 'running', snapshot: 'snapshot'},
+        toolFailed: 'failed',
         phaseWaiting: 'waiting for response',
         phaseThinking: 'thinking',
         phaseText: 'replying',
@@ -205,7 +218,11 @@
       },
       init: function(opt) {
         var root = opt.root;
-        var base = this.base = opt.parent.interface();
+        var base = opt.parent.interface();
+        // 對外的 interface: base 的全部, 只有 send 換成「跟在輸入框打字一樣」會畫出使用者那則 ( 見 say )
+        var itf = this.itf = {};
+        Object.keys(base).forEach(function(k) { itf[k] = base[k]; });
+        itf.send = function(text, o) { return say(text, o); };
         var log = root.querySelector('.rc-chat-log');
         var input = root.querySelector('textarea');
         var btn = root.querySelector('.rc-chat-input button');
@@ -258,12 +275,45 @@
           opt.i18n.on('languageChanged', this.onLang);
         }
 
+        // ── 捲動 ( ui.scroll ) ──────────────────────────────────────────
+        //   'bottom' ( 預設 ) 有新內容就捲到底
+        //   'pin'    送出的那則釘在上方, 回覆往下長、畫面不跟著跑 ( 內容不夠高時用 padding-bottom 墊出空間 );
+        //            使用者自己用滾輪 / 觸控捲了就不再拉回, 直到下一次發話
+        var pinMode = ui.scroll === 'pin';
+        var pinEl = null, pinFree = false, padT = null, padB = null;
+        function stick() {
+          if(!pinMode || !pinEl || !pinEl.parentNode) { log.scrollTop = log.scrollHeight; return; }
+          if(padB == null) {
+            var cs = getComputedStyle(log);
+            padT = parseFloat(cs.paddingTop) || 0;
+            padB = parseFloat(cs.paddingBottom) || 0;
+          }
+          // 位置換算成捲動內容裡的座標. 內容高度從最後一則量 ( scrollHeight 不會小於 clientHeight, 不能用 )
+          var lr = log.getBoundingClientRect();
+          var top = pinEl.getBoundingClientRect().top - lr.top + log.scrollTop - padT;
+          var bottom = log.lastElementChild.getBoundingClientRect().bottom - lr.top + log.scrollTop + padB;
+          var extra = Math.max(0, top + log.clientHeight - bottom);
+          log.style.paddingBottom = extra ? (padB + extra) + 'px' : '';
+          if(!pinFree) { log.scrollTop = top; }
+        }
+        function pinTo(el) {
+          if(!pinMode) { return; }
+          pinEl = el; pinFree = false;
+          stick();
+        }
+        function unpin() { pinEl = null; log.style.paddingBottom = ''; }
+        if(pinMode) {
+          var free = function() { if(pinEl) { pinFree = true; } };
+          log.addEventListener('wheel', free, {passive: true});
+          log.addEventListener('touchmove', free, {passive: true});
+        }
+
         function addMsg(cls, text) {
           var d = document.createElement('div');
           d.className = 'rc-msg ' + cls;
           d.textContent = text;
           log.appendChild(d);
-          log.scrollTop = log.scrollHeight;
+          stick();
           return d;
         }
 
@@ -273,13 +323,60 @@
           if(!thinking) { return; }
           thinking.textContent = t('working');
           log.appendChild(thinking);
-          log.scrollTop = log.scrollHeight;
+          stick();
         }
-        base.on('tool', function(ev) {
-          var p = ev.input && ev.input.path ? ' ' + ev.input.path : '';
-          addMsg('event', (ev.error ? '✗ ' : '✓ ') + ev.tool + p);
+        // tool 一行: summary = 狀態 + 動詞 + 提示 ( path / command ... ), 展開 = 參數 JSON, 失敗再接錯誤訊息
+        function hintOf(e) {
+          var i = e.input || {};
+          var h = e.path || i.path || i.command || i.target || i.url || i.query || '';
+          if(!h) { for(var k in i) { if(typeof i[k] === 'string') { h = i[k]; break; } } }
+          h = String(h).replace(/\s+/g, ' ');
+          return h.length > 80 ? h.slice(0, 80) + '…' : h;
+        }
+        function paintTool(el, e) {
+          var failed = e.ok === false || (e.error != null && e.error !== false && e.ok !== true);
+          el.className = 'rc-msg event tool' + (failed ? ' fail' : '');
+          el.st.className = 'st' + (e.ok === null && !failed ? ' run' : '');
+          el.st.textContent = e.ok === null && !failed ? '' : (failed ? '✗' : '✓');
+          var msg = typeof e.error === 'string' ? e.error : (failed ? t('toolFailed') : '');
+          el.err.textContent = msg;
+          el.err.hidden = !msg;
+          if(msg) { el.sum.title = msg; }
+        }
+        function toolMsg(e) {
+          var el = document.createElement('div');
+          var d = document.createElement('details');
+          var sum = el.sum = document.createElement('summary');
+          el.st = document.createElement('span');
+          var v = document.createElement('span');
+          v.textContent = verb(e.tool);
+          var h = document.createElement('span');
+          h.className = 'h';
+          h.textContent = hintOf(e);
+          sum.appendChild(el.st); sum.appendChild(v); sum.appendChild(h);
+          d.appendChild(sum);
+          var pre = document.createElement('pre');
+          var inp = e.input && typeof e.input === 'object' ? e.input : (e.path ? {path: e.path} : {});
+          pre.textContent = JSON.stringify(inp, null, 2);
+          d.appendChild(pre);
+          el.err = document.createElement('div');
+          el.err.className = 'err';
+          d.appendChild(el.err);
+          el.appendChild(d);
+          paintTool(el, e);
+          log.appendChild(el);
+          return el;
+        }
+        var toolEls = typeof WeakMap === 'function' ? new WeakMap() : null;
+        base.on('tool-entry', function(e) {
+          var el = toolEls && toolEls.get(e);
+          if(el) { paintTool(el, e); return; }
+          el = toolMsg(e);
+          if(toolEls) { toolEls.set(e, el); }
+          turnTools = true;
           live = null;  // tool 之後的文字另起一則訊息
           working();
+          stick();
         });
         // assistant 的訊息用 base.render 畫 ( markdown 轉譯, 見 base.html 的「訊息格式化」 ).
         // 串流中累積原文 ( src ), 每個 frame 最多重畫一次; 收完整 ( reply ) 再畫一次 final
@@ -287,7 +384,7 @@
         var pending = false;
         function paint() {
           pending = false;
-          if(live) { base.render(live, live.src); log.scrollTop = log.scrollHeight; }
+          if(live) { base.render(live, live.src); stick(); }
         }
         base.on('delta', function(t) {
           if(!live) { live = addMsg('assistant md', ''); live.src = ''; }
@@ -295,11 +392,14 @@
           if(!pending) { pending = true; requestAnimationFrame(paint); }
           working();
         });
+        var turnTools = false;   // 這一輪有沒有跑過 tool: 有的話最後沒文字就不補「無回覆」
+        base.on('busy', function(b) { if(b) { turnTools = false; } });
         base.on('reply', function(text) {
+          if(!text && !live && turnTools) { return; }
           var d = live || addMsg('assistant md', '');
           base.render(d, text || t('noReply'), {final: true});
           live = null;
-          log.scrollTop = log.scrollHeight;
+          stick();
         });
         base.on('error', function(e) {
           live = null;
@@ -310,16 +410,18 @@
         base.on('restore', function(list) {
           log.innerHTML = '';
           live = null;
+          unpin();
           list.forEach(function(e) {
             if(e.role === 'user') { addMsg('user', e.text || ''); }
-            else if(e.role === 'assistant') { base.render(addMsg('assistant md', ''), e.text || '', {final: true}); }
-            else if(e.role === 'tool') { addMsg('event', (e.error || e.ok === false ? '✗ ' : '✓ ') + e.tool + (e.path ? ' ' + e.path : '')); }
+            else if(e.role === 'assistant' && e.text) { base.render(addMsg('assistant md', ''), e.text || '', {final: true}); }
+            // 還原的紀錄沒有執行中的: ok 還是 null ( 中途斷掉 ) 就當沒完成, 不轉圈
+            else if(e.role === 'tool') { toolMsg(Object.assign({}, e, {ok: e.ok === null && !e.error ? true : e.ok})); }
             else if(e.role === 'error') { addMsg('error', t('error', {message: e.message || ''})); }
             else if(e.role === 'info') { addMsg('event', e.text || ''); }
           });
           // 空的 ( 開新對話 ) 就跟剛打開時一樣打個招呼
           if(!list.length) { greet(); }
-          log.scrollTop = log.scrollHeight;
+          stick();
         });
         base.on('block', function(name) { title.textContent = name; });
         // 執行中也能發話 (會排隊), 所以按鈕不 disable, 只換字提示會進 queue
@@ -334,6 +436,16 @@
         function verb(name) {
           var k = 'verb.' + name, v = t(k);
           return v === k ? name : v;
+        }
+        // 模型的家族 ( data.modelGroup: 'family' ): 開頭的字母段, 只有一段就接主版號。
+        // claude-opus-5-5 → Claude Opus; claude-haiku-4-5-20251001 → Claude Haiku; gpt-6.2-sol → GPT-6
+        function family(x) {
+          var p = String(x.model).split('-'), a = [];
+          for(var i = 0; i < p.length && /^[a-z]+$/i.test(p[i]); i++) { a.push(p[i]); }
+          if(!a.length) { return x.provider; }
+          var cap = function(w) { return w.length <= 3 ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1); };
+          if(a.length === 1 && p[1] && /^\d/.test(p[1])) { return cap(a[0]) + '-' + p[1].split('.')[0]; }
+          return a.map(cap).join(' ');
         }
         function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n || 0); }
         function fmtT(ms) {
@@ -382,11 +494,13 @@
           prog = null;
           statusEl.hidden = true;
           if(ticker) { clearInterval(ticker); ticker = null; }
+          stick();   // 狀態列收掉、「執行中」拿掉, 版面變了
         });
         base.on('queued', function(text) {
           var el = addMsg('user queued', text);
           el.title = t('queuedTitle');
           queued.push(el);
+          pinTo(el);
           working();
         });
         // 真的送進去了 — 拿掉「排隊中」的樣式。數量對得上就一則一則拿掉,
@@ -412,20 +526,25 @@
             o.fix();
           };
           d.appendChild(b);
-          log.scrollTop = log.scrollHeight;
+          stick();
         });
 
+        // 發話: 畫出使用者的那則再交給 base. 執行中的話 base.send 會轉成排隊, 並發 'queued' —
+        // 那則訊息由該 handler 畫, 這裡不能先畫, 否則同一句會出現兩次。auto ( 程式代發, 例如自動修正 ) 不畫
+        function say(text, o) {
+          if(!(o && o.auto) && !base.busy()) { pinTo(addMsg('user', text)); }
+          return base.send(text, o);
+        }
         function send() {
           var text = input.value.trim();
           if(!text) { return; }
           input.value = '';
-          // 執行中的話 base.send 會轉成排隊, 並發 'queued' — 那則訊息由該
-          // handler 畫, 這裡不能先畫, 否則同一句會出現兩次。
-          if(!base.busy()) { addMsg('user', text); }
-          base.send(text).catch(function() {});  // 錯誤已由 error handler 顯示
+          say(text).catch(function() {});  // 錯誤已由 error handler 顯示
         }
         btn.onclick = send;
         input.addEventListener('keydown', function(e) {
+          // 輸入法選字中的 Enter 是確定選字, 不是送出 ( keyCode 229: 舊版 Safari 沒有 isComposing )
+          if(e.isComposing || e.keyCode === 229) { return; }
           if(e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
         });
 
@@ -442,27 +561,65 @@
         if(models) {
           // 選項的 value 是 "provider/model"; model 名稱本身不含 "/"
           var pick = function(c) { if(c) { modelEl.value = c.provider + '/' + c.model; } };
+          // data.rememberModel: 選過的模型記在 localStorage ( true 用預設的鍵, 字串就是鍵名 ), 下次打開換回去
+          var memKey = cfg.rememberModel ? (typeof cfg.rememberModel === 'string' ? cfg.rememberModel : 'wagent-model') : null;
+          var mem = function(v) {
+            try {
+              if(v === undefined) { return localStorage.getItem(memKey); }
+              localStorage.setItem(memKey, v);
+            } catch(e) {}
+          };
           models.listModels().then(function(r) {
             var names = Object.keys(r.providers || {});
             if(!names.length) { providerEl.textContent = t('noKey'); return; }
+            var list = [];
             names.forEach(function(name) {
-              var g = document.createElement('optgroup');
-              g.label = name;
-              (r.providers[name].models || []).forEach(function(m) {
+              (r.providers[name].models || []).forEach(function(m) { list.push({provider: name, model: m}); });
+            });
+            // data.modelList: 只列這些 ( 'model' 或 'provider/model', 照給的順序 ); 或 function(list) -> list
+            if(typeof cfg.modelList === 'function') { list = cfg.modelList(list) || list; }
+            else if(Array.isArray(cfg.modelList)) {
+              list = cfg.modelList.map(function(k) {
+                return list.filter(function(x) { return k === x.model || k === x.provider + '/' + x.model; })[0];
+              }).filter(Boolean);
+            }
+            // data.modelGroup: 'provider' ( 預設 ) | 'family' | function({provider, model}) -> 分組名稱 ( 空字串就不分組 )
+            var groupOf = typeof cfg.modelGroup === 'function' ? cfg.modelGroup
+              : cfg.modelGroup === 'family' ? family
+              : function(x) { return x.provider; };
+            var groups = {}, order = [];
+            list.forEach(function(x) {
+              var g = groupOf(x) || '';
+              if(!groups[g]) { groups[g] = []; order.push(g); }
+              groups[g].push(x);
+            });
+            order.forEach(function(g) {
+              var box = modelEl;
+              if(g) { box = document.createElement('optgroup'); box.label = g; modelEl.appendChild(box); }
+              groups[g].forEach(function(x) {
                 var o = document.createElement('option');
-                o.value = name + '/' + m;
-                o.textContent = m;
-                g.appendChild(o);
+                o.value = x.provider + '/' + x.model;
+                o.textContent = x.model;
+                box.appendChild(o);
               });
-              modelEl.appendChild(g);
             });
             modelEl.hidden = !ui.model;
             pick(r.current);
+            // 記住的那個還在清單裡, 而且不是目前的, 就換過去 ( 不另外印訊息 )
+            var want = memKey && mem();
+            var cur = r.current ? r.current.provider + '/' + r.current.model : '';
+            if(want && want !== cur && list.some(function(x) { return x.provider + '/' + x.model === want; })) {
+              var w = want.split('/');
+              models.setModel({provider: w[0], model: w.slice(1).join('/')}).then(pick).catch(function() {});
+            }
           });
           modelEl.addEventListener('change', function() {
             var v = modelEl.value.split('/');
             models.setModel({provider: v[0], model: v.slice(1).join('/')})
-              .then(function(c) { addMsg('event', t('modelNext', {provider: c.provider, model: c.model})); })
+              .then(function(c) {
+                if(memKey) { mem(c.provider + '/' + c.model); }
+                addMsg('event', t('modelNext', {provider: c.provider, model: c.model}));
+              })
               .catch(function(e) {
                 addMsg('error', t('modelFailed', {message: (e && e.message) || e}));
                 models.getModel().then(pick);
@@ -579,7 +736,7 @@
         if(this.onDocClick) { document.removeEventListener('click', this.onDocClick); }
         if(this.onLang && this.i18nModule && this.i18nModule.off) { this.i18nModule.off('languageChanged', this.onLang); }
       },
-      interface: function() { return this.base; }
+      interface: function() { return this.itf; }
     };
   </script>
 </div>

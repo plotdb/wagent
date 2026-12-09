@@ -266,6 +266,36 @@ function fakeChat() {
   ok('session 必填');
 }
 
+// ── off() 與只有 tool 的一輪 ──
+{
+  const rt = fakeRt();
+  let turnCb = null, resolveTurn = null;
+  rt.transport.send = (text, cb) => { turnCb = cb; return new Promise((res) => { resolveTurn = res; }); };
+  const conv = createConversation(rt, {session: 's', store: memoryStore()});
+  const got = [];
+  const fn = (b) => got.push(b);
+  conv.on('busy', fn);
+  conv.off('busy', fn);
+  conv.on('busy', (b) => got.push('kept:' + b));
+  const p = conv.send('只跑 tool');
+  turnCb.onTool({phase: 'start', tool: 'generate', input: {}});
+  turnCb.onTool({phase: 'end', tool: 'generate', input: {}, error: false});
+  resolveTurn({reply: ''});
+  await p;
+  assert.deepStrictEqual(got, ['kept:true', 'kept:false']);
+  ok('conv.off(ev, fn): 拿掉的 listener 不再收到, 其他的照舊');
+  assert.deepStrictEqual(conv.transcript().map((e) => e.role), ['user', 'tool']);
+  ok('只有 tool、沒有文字的一輪: 不留空的 assistant');
+  const h = conv.history;
+  let n = 0;
+  const lf = () => n++;
+  h.on('list', lf);
+  h.off('list', lf);
+  await h.addFolder('x');
+  assert.strictEqual(n, 0);
+  ok('history.off(ev, fn)');
+}
+
 // ── update / rename / fork ──
 {
   const rt = fakeRt();

@@ -29,7 +29,11 @@ await history.addFolder('範例 ( 鎖住 )', {locked: true});
 const cls = await mgr.get({name: '@plotdb/wagent', path: 'block/chat/index.html'});
 const inst = await cls.create({
   root: document.getElementById('chat-root'),
-  data: {api, transport: rt.transport, models: rt, history, session: 'history-sample', lang: 'zh', ui: {autoFix: false, history: false}}
+  data: {
+    api, transport: rt.transport, models: rt, history, session: 'history-sample', lang: 'zh',
+    // 送出的那則釘在上方; 模型依家族分組, 選過的記在 localStorage
+    ui: {autoFix: false, history: false, scroll: 'pin'}, modelGroup: 'family', rememberModel: true
+  }
 });
 window.chat = inst.interface();
 
