@@ -1,5 +1,10 @@
 # Change Logs
 
+## (unreleased)
+
+ - features:
+   - chat block: `ui.toolGroup` ( 預設關 ): 連續的 tool 收成一則可展開的訊息 —— 執行中「呼叫工具中 ··· 目前那一個」, 跑完「✓ 用了 n 個工具」( 有失敗標紅 ); 文字回覆、使用者發話、這一輪結束都會收尾
+
 ## v0.12.0
 
  - features:
