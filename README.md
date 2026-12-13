@@ -199,6 +199,11 @@ Hidden means the `hidden` attribute, set by the block. With all four off, the he
 moving the view ( `padding-bottom` makes room while the log is short ). Scrolling yourself with
 the wheel or touch releases it until the next message.
 
+`ui.toolGroup: true` folds a run of tool calls into one message: "Using tools ···" with the
+current call while they run, then "✓ Used n tools" ( red when one failed ); open it for the
+one-line-per-tool list. Text from the agent, your next message or the end of the turn closes it.
+Off by default ( one line per tool ). Strings: `toolsRunning`, `toolsDone`, `toolsFailed`.
+
 The model menu: `data.modelGroup` groups the options - `'provider'` ( default ), `'family'`
 ( `claude-opus-5-5` → Claude Opus, `gpt-6.2-sol` → GPT-6 ), or `function({provider, model})`
 returning a group label ( `''` for none ). `data.modelList` shows only some models, in that

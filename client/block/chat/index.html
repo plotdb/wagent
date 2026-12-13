@@ -69,6 +69,24 @@
     .rc-msg.tool pre { margin: 4px 0 0 1.4em; padding: 6px 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 4px; font: inherit; color: var(--wagent-text, #444); }
     .rc-msg.tool .err { margin: 4px 0 0 1.4em; color: var(--wagent-error, #b3261e); white-space: pre-wrap; }
     @keyframes rc-spin { to { transform: rotate(360deg); } }
+    /* ui.toolGroup: 連續的 tool 收成一則, 標題口語 ( 呼叫工具中 ··· / 用了 n 個工具 ), 點開才是一行一行的 tool */
+    .rc-msg.tool-group { white-space: normal; padding: 6px 10px; border: 1px solid var(--wagent-border, #e6e6e6); background: var(--wagent-bg-tool-group, rgba(127,127,127,.04)); color: var(--wagent-tool, var(--wagent-muted, #777)); font-size: 12.5px; }
+    .rc-msg.tool-group > details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .rc-msg.tool-group > details > summary::-webkit-details-marker { display: none; }
+    .rc-msg.tool-group > details > summary::after { content: "▸"; margin-left: auto; opacity: .6; transition: transform .15s; }
+    .rc-msg.tool-group > details[open] > summary::after { transform: rotate(90deg); }
+    .rc-msg.tool-group .gl { flex: none; font-weight: 600; color: var(--wagent-text, #444); }
+    .rc-msg.tool-group .gh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; font-family: var(--wagent-mono, Menlo, monospace); font-size: 11.5px; }
+    .rc-msg.tool-group .gs { flex: none; width: 1em; text-align: center; color: var(--wagent-ok, #2e7d32); }
+    .rc-msg.tool-group.fail .gs, .rc-msg.tool-group.fail .gl { color: var(--wagent-error, #b3261e); }
+    .rc-msg.tool-group .dots { display: inline-flex; gap: 2px; margin-left: 1px; }
+    .rc-msg.tool-group .dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: rc-blink 1.2s infinite both; }
+    .rc-msg.tool-group .dots i:nth-child(2) { animation-delay: .2s; }
+    .rc-msg.tool-group .dots i:nth-child(3) { animation-delay: .4s; }
+    .rc-msg.tool-group:not(.run) .dots { display: none; }
+    .rc-msg.tool-group.run .gs { display: none; }
+    .rc-msg.tool-group .rc-msg.tool { margin: 4px 0 0; padding: 2px 0; max-width: none; }
+    @keyframes rc-blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
     .rc-msg.error { background: var(--wagent-bg-error, #fdecea); color: var(--wagent-error, #b3261e); }
     /* markdown 轉譯的訊息 ( base.render ): html 已經有段落, 不再保留換行 */
     .rc-msg.md { white-space: normal; }
@@ -119,6 +137,9 @@
       error: '錯誤: {message}',
       verb: {write_file: '寫入', edit_file: '編輯', read_file: '讀取', run_shell: '執行', snapshot: '截圖'},
       toolFailed: '失敗',
+      toolsRunning: '呼叫工具中',
+      toolsDone: '用了 {n} 個工具',
+      toolsFailed: '用了 {n} 個工具，{f} 個失敗',
       phaseWaiting: '等待回應',
       phaseThinking: '思考中',
       phaseText: '回覆中',
@@ -169,6 +190,9 @@
         error: 'Error: {message}',
         verb: {write_file: 'writing', edit_file: 'editing', read_file: 'reading', run_shell: 'running', snapshot: 'snapshot'},
         toolFailed: 'failed',
+        toolsRunning: 'Using tools',
+        toolsDone: 'Used {n} tools',
+        toolsFailed: 'Used {n} tools, {f} failed',
         phaseWaiting: 'waiting for response',
         phaseThinking: 'thinking',
         phaseText: 'replying',
@@ -233,6 +257,7 @@
         var thinking = null;
         var statusEl = root.querySelector('.rc-chat-status');
         var queued = [];   // 已經收下、還沒送進 agent 的發話 (畫面上的節點)
+        // data.ui.toolGroup ( 預設關 ): 連續的 tool 收成一則可展開的「呼叫工具中 ··· / 用了 n 個工具」
         // data.ui: 介面上要不要顯示這幾個控制項 ( 預設全開 )。只管顯示, 不改行為 ——
         // 例如 autoFix: false 只是不給開關, 自動修正照 data.autoFix 的值。整個 header 都空了就連它一起藏
         var cfg = opt.data || {};
@@ -364,13 +389,60 @@
           d.appendChild(el.err);
           el.appendChild(d);
           paintTool(el, e);
-          log.appendChild(el);
+          if(ui.toolGroup) {
+            el.group = group();
+            el.group.body.appendChild(el);
+            el.group.items.push({el: el, e: e});
+            paintGroup(el.group);
+          } else { log.appendChild(el); }
           return el;
+        }
+        // ── ui.toolGroup: 連續的 tool 收進同一則 ( 文字、使用者發話、這一輪結束都會收尾 ) ──
+        var grp = null;
+        function group() {
+          if(grp) { return grp; }
+          var g = grp = {items: [], live: true};
+          g.el = document.createElement('div');
+          g.el.className = 'rc-msg event tool-group';
+          var d = document.createElement('details');
+          var sum = document.createElement('summary');
+          g.st = document.createElement('span'); g.st.className = 'gs';
+          g.label = document.createElement('span'); g.label.className = 'gl';
+          var dots = document.createElement('span'); dots.className = 'dots';
+          dots.innerHTML = '<i></i><i></i><i></i>';
+          g.hint = document.createElement('span'); g.hint.className = 'gh';
+          sum.appendChild(g.st); sum.appendChild(g.label); sum.appendChild(dots); sum.appendChild(g.hint);
+          d.appendChild(sum);
+          g.body = document.createElement('div');
+          d.appendChild(g.body);
+          g.el.appendChild(d);
+          log.appendChild(g.el);
+          return g;
+        }
+        function paintGroup(g) {
+          var n = g.items.length;
+          var f = g.items.filter(function(x) { return x.el.classList.contains('fail'); }).length;
+          var running = g.items.some(function(x) { return x.e.ok === null && !x.el.classList.contains('fail'); });
+          var run = g.live && (running || base.busy());
+          g.el.classList.toggle('run', !!run);
+          g.el.classList.toggle('fail', f > 0);
+          g.label.textContent = run ? t('toolsRunning') : (f ? t('toolsFailed', {n: n, f: f}) : t('toolsDone', {n: n}));
+          g.st.textContent = f ? '✗' : '✓';
+          // 執行中: 正在跑的那一個 ( 動詞 + 提示 ); 跑完: 空著, 點開看
+          var cur = g.items[n - 1];
+          g.hint.textContent = run && cur ? (verb(cur.e.tool) + ' ' + hintOf(cur.e)).trim() : '';
+        }
+        function endGroup() {
+          if(!grp) { return; }
+          var g = grp;
+          grp = null;
+          g.live = false;
+          paintGroup(g);
         }
         var toolEls = typeof WeakMap === 'function' ? new WeakMap() : null;
         base.on('tool-entry', function(e) {
           var el = toolEls && toolEls.get(e);
-          if(el) { paintTool(el, e); return; }
+          if(el) { paintTool(el, e); if(el.group) { paintGroup(el.group); } return; }
           el = toolMsg(e);
           if(toolEls) { toolEls.set(e, el); }
           turnTools = true;
@@ -387,15 +459,16 @@
           if(live) { base.render(live, live.src); stick(); }
         }
         base.on('delta', function(t) {
-          if(!live) { live = addMsg('assistant md', ''); live.src = ''; }
+          if(!live) { endGroup(); live = addMsg('assistant md', ''); live.src = ''; }
           live.src += t;
           if(!pending) { pending = true; requestAnimationFrame(paint); }
           working();
         });
         var turnTools = false;   // 這一輪有沒有跑過 tool: 有的話最後沒文字就不補「無回覆」
-        base.on('busy', function(b) { if(b) { turnTools = false; } });
+        base.on('busy', function(b) { if(b) { turnTools = false; } else { endGroup(); } });
         base.on('reply', function(text) {
           if(!text && !live && turnTools) { return; }
+          if(!live) { endGroup(); }
           var d = live || addMsg('assistant md', '');
           base.render(d, text || t('noReply'), {final: true});
           live = null;
@@ -403,6 +476,7 @@
         });
         base.on('error', function(e) {
           live = null;
+          endGroup();
           addMsg('error', t('error', {message: e.message}));
         });
         base.on('info', function(t) { addMsg('event', t); });
@@ -410,8 +484,10 @@
         base.on('restore', function(list) {
           log.innerHTML = '';
           live = null;
+          grp = null;
           unpin();
           list.forEach(function(e) {
+            if(e.role !== 'tool') { endGroup(); }
             if(e.role === 'user') { addMsg('user', e.text || ''); }
             else if(e.role === 'assistant' && e.text) { base.render(addMsg('assistant md', ''), e.text || '', {final: true}); }
             // 還原的紀錄沒有執行中的: ok 還是 null ( 中途斷掉 ) 就當沒完成, 不轉圈
@@ -419,6 +495,7 @@
             else if(e.role === 'error') { addMsg('error', t('error', {message: e.message || ''})); }
             else if(e.role === 'info') { addMsg('event', e.text || ''); }
           });
+          endGroup();
           // 空的 ( 開新對話 ) 就跟剛打開時一樣打個招呼
           if(!list.length) { greet(); }
           stick();
@@ -532,7 +609,7 @@
         // 發話: 畫出使用者的那則再交給 base. 執行中的話 base.send 會轉成排隊, 並發 'queued' —
         // 那則訊息由該 handler 畫, 這裡不能先畫, 否則同一句會出現兩次。auto ( 程式代發, 例如自動修正 ) 不畫
         function say(text, o) {
-          if(!(o && o.auto) && !base.busy()) { pinTo(addMsg('user', text)); }
+          if(!(o && o.auto) && !base.busy()) { endGroup(); pinTo(addMsg('user', text)); }
           return base.send(text, o);
         }
         function send() {
