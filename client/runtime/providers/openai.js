@@ -1,5 +1,5 @@
 import {readSSE, checkResponse} from '../sse.js';
-import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
+import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings, abortError, asAbort, ABORTED_TOOL} from '../turn-context.js';
 import {ID, make as lderr} from '../lderr.js';
 import {createProgress} from '../progress.js';
 import {attachmentParts} from '../media.js';
@@ -165,7 +165,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       // headers 是 getter: token 會過期, 每次呼叫都要拿當下的那一份
       headers: Object.assign({'Content-Type': 'application/json'},
         (typeof headers === 'function' ? headers() : headers) || {}),
-      body: body
+      body: body,
+      signal: (cb && cb.signal) || undefined
     })
       .then(checkResponse)
       .then(function(r) {
@@ -234,7 +235,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         });
       })
       // 失敗也要送一次, 前端才能結束這次呼叫的顯示 ( 例外照樣往上丟 )
-      .catch(function(e) { prog.fail(e, raw); throw e; });
+      .catch(function(e) { e = asAbort(cb && cb.signal, e); prog.fail(e, raw); throw e; });
   }
 
   // ── /v1/responses ──────────────────────────────────────────────
@@ -262,7 +263,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       method: 'POST',
       headers: Object.assign({'Content-Type': 'application/json'},
         (typeof headers === 'function' ? headers() : headers) || {}),
-      body: body
+      body: body,
+      signal: (cb && cb.signal) || undefined
     })
       .then(checkResponse)
       .then(function(r) {
@@ -323,7 +325,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
           return msg;
         });
       })
-      .catch(function(e) { prog.fail(e); throw e; });
+      .catch(function(e) { e = asAbort(cb && cb.signal, e); prog.fail(e); throw e; });
   }
 
   function send(text, cb) {
@@ -340,6 +342,11 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     function runCalls(calls, i) {
       if(i >= calls.length) { return Promise.resolve(); }
       const call = calls[i];
+      // 中止了: 不跑, 但要回一則結果 ( 少一個 tool 訊息 provider 就整包拒絕 )
+      if(cb && cb.signal && cb.signal.aborted) {
+        history.push({role: 'tool', tool_call_id: call.id, content: ABORTED_TOOL});
+        return runCalls(calls, i + 1);
+      }
       let input = {};
       return Promise.resolve()
         .then(function() {
@@ -381,7 +388,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     // 補一則 user message 即可 — 但必須等所有 tool_call 都有對應的 tool 訊息,
     // 少一個 provider 就整包拒絕。
     function flushNudges() {
-      const extra = cb && cb.nudge ? cb.nudge() : null;
+      // 中止了就不收插話 ( 留在 queue, 由 worker 處理 )
+      const extra = cb && cb.nudge && !(cb.signal && cb.signal.aborted) ? cb.nudge() : null;
       if(extra && extra.length) {
         history.push({role: 'user', content: nudgeParts(extra, lang, mediaParts)});
       }
@@ -400,6 +408,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     }
 
     const step = function() {
+      if(cb && cb.signal && cb.signal.aborted) { return Promise.reject(abortError()); }
       if(steps >= hardMax) { return Promise.resolve({reply: limitReply(hardMax, lang), events: events, limited: true}); }
       steps++;
       // 圖超過上限: 一次性重建 (見 turn-context.js 的〈圖的上限〉); openai 沒有 thinking 要丟

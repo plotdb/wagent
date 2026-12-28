@@ -1,3 +1,4 @@
+import {make as lderr} from './lderr.js';
 // 應用層每輪注入的「現在是什麼狀況」。
 //
 // 為什麼放在對話尾端而不是 system prompt:system prompt 是快取前綴,
@@ -247,6 +248,14 @@ export function retainable(e) {
   if(e.status == null) { return true; }
   return e.status >= 500;
 }
+// ── 使用者中止 ─────────────────────────────────────────────────────
+// cb.signal ( AbortSignal ) 中止時: 進行中的 fetch 取消, 還沒跑的 tool 不跑 ( 回一則「已中止」的結果,
+// 讓 tool 呼叫的配對完整 ), 這一輪以 lderror 1047 結束 —— 它是 retainable, 所以做完的步驟留著、補中斷說明,
+// 使用者說「繼續」接得上。已經在跑的 tool ( host tool / shell ) 不會被打斷, 跑完才停。
+export const ABORTED_TOOL = '[aborted] the user stopped this turn before this tool ran.';
+export function abortError() { return lderr(1047, 'aborted by user'); }
+// 中止後的錯誤一律換成 abortError ( fetch 丟的是 DOMException AbortError, 不是 lderror )
+export function asAbort(signal, e) { return signal && signal.aborted ? abortError() : e; }
 // 中斷說明 ( 補在保留下來的紀錄最後, 讓紀錄維持一來一往; 下一句話接在它後面 )
 export function interruptedNote(e, lang) {
   const why = (e && e.message) ? String(e.message).slice(0, 200) : 'error';

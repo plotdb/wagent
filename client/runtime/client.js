@@ -238,7 +238,7 @@ export function createRuntime(opt) {
     if(msg.type === 'chat-compacted') { return p.onCompact && p.onCompact({error: msg.error || null}); }
     if(msg.type === 'chat-done') {
       delete pending[msg.id];
-      return p.resolve({reply: msg.reply, events: msg.events});
+      return p.resolve(msg.dropped ? {reply: msg.reply, events: msg.events, dropped: msg.dropped} : {reply: msg.reply, events: msg.events});
     }
     if(msg.type === 'chat-error') {
       delete pending[msg.id];
@@ -246,6 +246,7 @@ export function createRuntime(opt) {
       // worker 送來的 lderror 資訊 ( 見 agent-worker.js ): 重建成 lderror 的形狀
       if(msg.errorId) { e.id = msg.errorId; e.name = 'lderror'; }
       if(msg.errorPayload) { e.payload = msg.errorPayload; }
+      if(msg.dropped) { e.dropped = msg.dropped; }
       return p.reject(e);
     }
   });
@@ -272,6 +273,11 @@ export function createRuntime(opt) {
     nudge: function(text, attachments) {
       worker.postMessage({type: 'chat-nudge', text: text,
         attachments: Array.isArray(attachments) && attachments.length ? attachments : undefined});
+    },
+    // 中止進行中的那一輪 ( 見 agent-worker.js 的 chat-abort ): send 的 promise 以 lderror 1047 reject。
+    // 已經在跑的 tool 跑完才停; 做完的步驟留在對話裡 ( 補一則中斷說明 ), 「繼續」接得上
+    abort: function() {
+      worker.postMessage({type: 'chat-abort'});
     },
     reset: function(session) {
       worker.postMessage({type: 'chat-reset', session: session || null});
