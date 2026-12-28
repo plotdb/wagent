@@ -104,10 +104,12 @@ export function wrapContext(text, lang) {
   return [CONTEXT_TAG, text].concat(strings(lang).context).join('\n');
 }
 
-// 本輪的 user 訊息: [context?, text]
-export function userContent(text, context, lang) {
+// 本輪的 user 訊息: [context?, 附件..., text]
+// media: 已轉成該 provider 形狀的附件 parts ( 見 media.js 的 attachmentParts )
+export function userContent(text, context, lang, media) {
   const parts = [];
   if(context) { parts.push({type: 'text', text: wrapContext(context, lang)}); }
+  (media || []).forEach(function(p) { parts.push(p); });
   parts.push({type: 'text', text: text});
   return parts;
 }
@@ -181,8 +183,18 @@ export function compactHistory(history, opt) {
 //
 // 插入點只能在「tool result 之後、下一輪 LLM 呼叫之前」: 塞在 tool_use 與
 // tool_result 中間會破壞配對, provider 會直接拒絕整個請求。
+// texts 的每一則是字串, 或 {text, attachments} ( 帶附件的插話, 附件另外由 nudgeParts 轉 )
+function nudgeText(n) { return typeof n === 'string' ? n : String((n && n.text) || ''); }
 export function wrapNudge(texts, lang) {
-  return ['[user-interjection]', texts.join('\n\n')].concat(strings(lang).nudge).join('\n');
+  return ['[user-interjection]', texts.map(nudgeText).join('\n\n')].concat(strings(lang).nudge).join('\n');
+}
+// 插話的完整 parts: 包好的文字, 後面接各則插話的附件。toParts: 該 provider 的 attachmentParts
+export function nudgeParts(texts, lang, toParts) {
+  const parts = [{type: 'text', text: wrapNudge(texts, lang)}];
+  texts.forEach(function(n) {
+    if(n && typeof n === 'object' && n.attachments) { toParts(n.attachments).forEach(function(p) { parts.push(p); }); }
+  });
+  return parts;
 }
 
 // ── 步數上限 ────────────────────────────────────────────────────────

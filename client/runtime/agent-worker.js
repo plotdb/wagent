@@ -3,11 +3,13 @@
 //
 // 對外協定:
 //  - esh 的 serveShell: {type: 'exec' | 'fs' | 'hello'}  (供 connectShell / esh-term 使用)
-//  - 本檔的 chat 層:   {type: 'chat', id, text, block, session}
+//  - 本檔的 chat 層:   {type: 'chat', id, text, block, session, attachments?}  attachments 見 media.js
 //                      -> {type: 'chat-delta' | 'chat-tool' | 'chat-done' | 'chat-error', id, ...}
+//                         {type: 'chat-thinking', id, text}  模型推理的文字 ( 差量 ), 不進歷史
 //                         {type: 'chat-progress', id, progress}  每次 LLM 呼叫的進度 ( 欄位見 progress.js ),
 //                         已節流; 只給畫面用, 不進歷史
 //                         {type: 'chat-compacted', id, error?}  這一輪開始前把對話壓縮了 ( 或壓縮失敗 )
+//                      {type: 'chat-nudge', text, attachments?}  執行中插話
 //                      {type: 'chat-reset', session}
 //  - 對話保存層:       {type: 'session-export', rid, key} -> {type: 'session-data', rid, data}
 //                      {type: 'session-import', rid, key, data} -> {type: 'session-imported', rid}
@@ -380,7 +382,7 @@ function takeNudges() {
   if(!nudges.length) { return null; }
   const taken = nudges;
   nudges = [];
-  post({type: 'chat-nudge-taken', id: current, texts: taken});
+  post({type: 'chat-nudge-taken', id: current, texts: taken.map(function(n) { return typeof n === 'string' ? n : n.text; })});
   return taken;
 }
 self.addEventListener('message', function(ev) {
@@ -459,7 +461,9 @@ self.addEventListener('message', function(ev) {
   }
   if(msg.type === 'chat-nudge') {
     // 沒有在跑就不該進 queue — 那是一般的發話, 應用層自己判斷
-    nudges.push(String(msg.text == null ? '' : msg.text));
+    // 帶附件的插話存成 {text, attachments} ( provider 的 nudgeParts 認得 ), 其餘照舊是字串
+    const t = String(msg.text == null ? '' : msg.text);
+    nudges.push(Array.isArray(msg.attachments) && msg.attachments.length ? {text: t, attachments: msg.attachments} : t);
     post({type: 'chat-nudge-queued', id: current, count: nudges.length});
     return;
   }
@@ -470,15 +474,17 @@ self.addEventListener('message', function(ev) {
 
     // 一輪 = 一次 send。跑完若 queue 還有剩 (agent 沒呼叫 tool 就結束了),
     // 就把剩的當作新的一輪繼續 — 沿用同一個 id, 對畫面來說仍是同一次執行。
-    function turn(text) {
+    function turn(text, attachments) {
       return Promise.all([getSession(key, msg.block || null), turnContext()])
         // 太長就先壓縮 ( 兩輪之間、超過門檻才做, 見 compact.js )
         .then(function(r) { return maybeCompact(key).then(function() { r[0] = sessions[key].s; return r; }); })
         .then(function(r) {
           return r[0].send(text, {
             context: r[1],
+            attachments: attachments || null,
             nudge: takeNudges,
             onDelta: function(t) { post({type: 'chat-delta', id: msg.id, text: t}); },
+            onThinking: function(t) { post({type: 'chat-thinking', id: msg.id, text: t}); },
             onProgress: function(p) { post({type: 'chat-progress', id: msg.id, progress: p}); }
           });
         })
@@ -486,11 +492,14 @@ self.addEventListener('message', function(ev) {
           const left = takeNudges();
           if(!left) { return r; }
           post({type: 'chat-delta', id: msg.id, text: '\n'});
-          return turn(left.join('\n\n'));
+          // 剩下的插話併成新的一輪, 各則的附件一起帶上
+          const files = [];
+          left.forEach(function(n) { if(n && typeof n === 'object') { (n.attachments || []).forEach(function(a) { files.push(a); }); } });
+          return turn(left.map(function(n) { return typeof n === 'string' ? n : n.text; }).join('\n\n'), files);
         });
     }
 
-    return turn(msg.text)
+    return turn(msg.text, msg.attachments)
       .then(function(r) {
         post({type: 'chat-done', id: msg.id, reply: r.reply, events: r.events});
       })

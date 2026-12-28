@@ -204,6 +204,10 @@ current call while they run, then "✓ Used n tools" ( red when one failed ); op
 one-line-per-tool list. Text from the agent, your next message or the end of the turn closes it.
 Off by default ( one line per tool ). Strings: `toolsRunning`, `toolsDone`, `toolsFailed`.
 
+`ui.thinking: 'collapsed'` shows the model's reasoning ( when the model streams it ) as one
+folded message per stretch: "Thinking…" while it runs, then "Thought for n s"; open it for the
+text. Off by default ( `false` ). Strings: `thought`, `thoughtDone` ( the label for restored ones ).
+
 The model menu: `data.modelGroup` groups the options - `'provider'` ( default ), `'family'`
 ( `claude-opus-5-5` → Claude Opus, `gpt-6.2-sol` → GPT-6 ), or `function({provider, model})`
 returning a group label ( `''` for none ). `data.modelList` shows only some models, in that
@@ -360,8 +364,8 @@ default true ), `lang` / `strings`. Its interface: `refresh()`,
 `on('open' | 'new' | 'action' | 'error', fn)`.
 
 Without the chat block, `createConversation(rt, {session, store, ...})` is the same
-conversation layer: `send(text)`, events ( `user`, `delta`, `tool`, `reply`, `error`, `busy`,
-`progress`, `queued`, `restore` ), `on` / `off`, `transcript()`, and with a store the history methods on it.
+conversation layer: `send(text, {attachments})`, events ( `user`, `delta`, `thinking`, `thinking-end`,
+`tool`, `reply`, `error`, `busy`, `progress`, `queued`, `restore` ), `on` / `off`, `transcript()`, and with a store the history methods on it.
 A turn that only ran tools and wrote no text leaves no empty assistant entry.
 Redraw from the list on `restore`. `/history/` in this repo is a sample page.
 
@@ -525,6 +529,36 @@ them; new accounts get a 400 ).
    append-only again. That costs one cache miss and the model's earlier reasoning —
    raise the cap if your agent looks at many pictures in one conversation.
 
+## Attachments and reasoning
+
+A user message can carry images and audio:
+
+    conv.send('what is in this picture?', {attachments: [
+      'data:image/png;base64,...',                                   // a data URL
+      {mediaType: 'audio/wav', data: '<base64>', name: 'q.wav',      // or an object
+       preview: 'data:image/png;base64,...'}                         // preview: for the log only
+    ]})
+
+The same option works on the chat block's `send(text, o)`, on `rt.transport.send(text, {attachments})`
+and while a turn is running ( the queued message takes its attachments with it ). `kind`
+( `'image'` / `'audio'` ) comes from the media type unless given. They go in front of the text:
+openai `image_url` / `input_audio` ( wav and mp3 ), anthropic `image` blocks; audio the model
+can't take ( anthropic, the Responses API, other formats ) becomes a short text placeholder.
+Attached images count towards `maxImages` like snapshots do.
+
+The transcript's user entry gets `attachments: [{kind, mediaType, name?, preview | data}]`:
+only the `preview` when you gave one ( the full data is already in the model history, which
+the conversation history saves too ), otherwise the base64 `data`.
+
+Reasoning text is reported when the model streams it - openai-compatible `reasoning_content`
+/ `reasoning` ( Ollama, llama.cpp, DeepSeek ... ), Responses reasoning summaries, anthropic
+thinking - as `onThinking(delta)` on the transport and as events on the conversation and the
+chat base: `thinking` ( each delta ) and `thinking-end` ( the transcript entry plus `ms`, and on
+`createConversation` `tokensEst` ). The transcript records it as `{role: 'thinking', text}`, one
+entry per stretch, in order with the text and tool entries. It is never sent back to the
+model ( openai-compatible servers reject `reasoning_content` in requests ); anthropic thinking
+blocks stay in the model history as before.
+
 ## Progress events
 
 A long model call ( an Opus reply writing a whole HTML file into a tool argument can run
@@ -548,6 +582,9 @@ phase change ). They are display-only and never enter the conversation history.
    including cache, split in `inDetail: {input, cacheRead, cacheWrite}`
  - `provider`, `model`, `step`, `startedAt`, `at`; `usage` and `stopReason` on `done`,
    `error` on `error`
+ - `raw: {usage, timings}` on `done` ( and on `error` when some arrived ): the API's own usage
+   object and the `timings` a server like llama.cpp ( or your proxy ) puts on the stream, as
+   they came - for load / prefill / generation speeds. Missing parts are `null`
  - the chat block adds `turn: {startedAt, calls, outTokens, inTokens}` for the whole turn
 
 Field details are in `client/runtime/progress.js`. Count elapsed time yourself from

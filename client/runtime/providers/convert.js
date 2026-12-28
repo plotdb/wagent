@@ -78,6 +78,8 @@ export function toAnthropic(history) {
     }
     if(m.role === 'user') {
       const parts = (typeof m.content === 'string' ? [{type: 'text', text: m.content}] : (m.content || [])).map(function(b) {
+        // 音訊 anthropic 不收 ( 見 media.js 的佔位 )
+        if(b.type === 'input_audio') { return {type: 'text', text: '[audio attachment: not supported by this model]'}; }
         if(b.type !== 'image_url') { return {type: 'text', text: b.text}; }
         const hit = /^data:([^;]+);base64,(.*)$/.exec((b.image_url && b.image_url.url) || '');
         return hit ? {type: 'image', source: {type: 'base64', media_type: hit[1], data: hit[2]}} : OMITTED;
