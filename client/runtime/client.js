@@ -229,6 +229,7 @@ export function createRuntime(opt) {
     const p = msg.id && pending[msg.id];
     if(!p) { return; }
     if(msg.type === 'chat-delta') { return p.onDelta && p.onDelta(msg.text); }
+    if(msg.type === 'chat-thinking') { return p.onThinking && p.onThinking(msg.text); }
     if(msg.type === 'chat-nudge-taken') { return p.onNudge && p.onNudge(msg.texts || []); }
     if(msg.type === 'chat-tool') { return p.onTool && p.onTool(msg); }
     // LLM 呼叫的進度 ( 欄位見 runtime/progress.js )
@@ -250,24 +251,27 @@ export function createRuntime(opt) {
   });
 
   const transport = {
+    // cb.attachments: 使用者附的圖 / 音訊 ( 格式見 media.js ); cb.onThinking(delta): 模型推理的文字
     send: function(text, cb) {
       cb = cb || {};
       const id = prefix + (++seq);
       return new Promise(function(resolve, reject) {
         pending[id] = {
           resolve: resolve, reject: reject,
-          onDelta: cb.onDelta, onTool: cb.onTool, onNudge: cb.onNudge, onProgress: cb.onProgress, onCompact: cb.onCompact
+          onDelta: cb.onDelta, onThinking: cb.onThinking, onTool: cb.onTool, onNudge: cb.onNudge, onProgress: cb.onProgress, onCompact: cb.onCompact
         };
         worker.postMessage({
           type: 'chat', id: id, text: text,
-          block: cb.block || null, session: cb.session || null
+          block: cb.block || null, session: cb.session || null,
+          attachments: Array.isArray(cb.attachments) && cb.attachments.length ? cb.attachments : undefined
         });
       });
     },
     // 執行中插話: 不開新的一輪, 排進 queue 讓正在跑的那一輪帶走。
     // 「現在是不是在跑」由應用層判斷 — 沒在跑的時候該用 send。
-    nudge: function(text) {
-      worker.postMessage({type: 'chat-nudge', text: text});
+    nudge: function(text, attachments) {
+      worker.postMessage({type: 'chat-nudge', text: text,
+        attachments: Array.isArray(attachments) && attachments.length ? attachments : undefined});
     },
     reset: function(session) {
       worker.postMessage({type: 'chat-reset', session: session || null});

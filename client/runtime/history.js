@@ -1,3 +1,6 @@
+import {normAttachments, transcriptAttachments} from './media.js';
+import {countChars, estimate} from './progress.js';
+
 // 對話歷史: 像 ChatGPT 那樣列出過去的對話, 點一下還原、接著聊.
 //
 // 分三塊:
@@ -599,11 +602,15 @@ export function createHistory(rt, opt) {
 //   session   session key ( 必要: 固定一個, 例如 'musicgen' )
 //   store / images / title / titleLength / prefix   給了 store ( 或 history: true ) 就掛上 createHistory
 //
-// conv.send(text, {auto}) -> Promise<{reply, ...}>; 跑著的時候自動變成排隊 ( nudge ), 回 {queued: true}
+// conv.send(text, {auto, attachments}) -> Promise<{reply, ...}>; 跑著的時候自動變成排隊 ( nudge ), 回 {queued: true}
+//   attachments: 使用者附的圖 / 音訊, 每個是 dataURL 或 {kind?, mediaType, data, name?, preview?} ( 見 media.js );
+//                preview 是給人看的縮圖, 只進紀錄, 不送給模型
 // conv.busy() / conv.transcript() / conv.restore(list) / conv.session()
 // conv.on(ev, fn) / conv.off(ev, fn?):
 //   'user'        (entry)   使用者的發話進了紀錄 ( 排隊的另有 'queued' )
 //   'delta'       (text)    模型的文字 ( 串流 )
+//   'thinking'    (text)    模型推理的文字 ( 串流, 差量 )
+//   'thinking-end' (entry)  這段推理結束了 ( 已進紀錄的那一筆, 另帶 ms: 經過時間, tokensEst: 估計 token 數 )
 //   'tool'        (entry)   tool 開始 ( entry.ok 為 null ) 與結束 ( ok: true / false, error: 訊息 ); 同一個 entry 物件
 //   'reply'       (text)    這一輪的最後回覆
 //   'error'       (Error)   這一輪失敗
@@ -615,7 +622,9 @@ export function createHistory(rt, opt) {
 // 有掛歷史時: conv.history 與捷徑 conv.list / open / new / remove / current / meta
 //
 // 〈紀錄〉transcript: 一則一筆, 依時間排, {role, at, ...}
-//   user       {text, auto?, queued?}
+//   user       {text, auto?, queued?, attachments?}  attachments: [{kind, mediaType, name?, preview | data}]
+//                                             有給 preview 就只存 preview, 否則存原檔的 data ( base64 )
+//   thinking   {text}                         模型推理的文字。一段一筆, 依實際順序 ( 遇到文字 / tool / 一輪結束就切 )
 //   assistant  {text}                         ( tool 呼叫前的段落各自一筆 )
 //   tool       {tool, path, input, ok, error}  input 已截斷 ( clipInput ); ok: null 執行中 / true / false;
 //                                             error: 失敗訊息 ( 舊紀錄可能只有 error: true )
@@ -639,12 +648,22 @@ export function createConversation(rt, opt) {
   }
   let log = [];
   let seg = '';
+  let think = null;   // 進行中的推理 {text, startedAt}
   let busy = false;
   let turn = null;
   function record(e) { e.at = Date.now(); log.push(e); return e; }
   function flushSeg() {
     if(seg) { record({role: 'assistant', text: seg}); }
     seg = '';
+  }
+  function flushThink() {
+    if(!think) { return; }
+    const t = think;
+    think = null;
+    if(!t.text) { return; }
+    const e = record({role: 'thinking', text: t.text});
+    const c = countChars(t.text);
+    emit('thinking-end', Object.assign({}, e, {ms: e.at - t.startedAt, tokensEst: estimate(c.ascii, c.other)}));
   }
   function onProgress(p) {
     const t = turn;
@@ -668,25 +687,41 @@ export function createConversation(rt, opt) {
     restore: function(list) {
       log = Array.isArray(list) ? list.slice() : [];
       seg = '';
+      think = null;
       emit('restore', log.slice());
     },
     send: function(text, o) {
+      const files = normAttachments(o && o.attachments);
+      // 送給模型的不帶 preview
+      const wire = files.map(function(a) { return {kind: a.kind, mediaType: a.mediaType, data: a.data, name: a.name}; });
+      function userEntry(e) {
+        if(files.length) { e.attachments = transcriptAttachments(files); }
+        return e;
+      }
       if(busy) {
-        transport.nudge(text);
-        record({role: 'user', text: text, queued: true});
+        transport.nudge(text, wire);
+        record(userEntry({role: 'user', text: text, queued: true}));
         emit('queued', text);
         return Promise.resolve({queued: true});
       }
       busy = true;
       turn = {startedAt: Date.now(), calls: 0, cur: null, outDone: 0, inDone: 0};
-      emit('user', record({role: 'user', text: text, auto: !!(o && o.auto)}));
+      emit('user', record(userEntry({role: 'user', text: text, auto: !!(o && o.auto)})));
       seg = '';
+      think = null;
       emit('busy', true);
       return transport.send(text, {
         session: opt.session,
-        onDelta: function(t) { seg += t; emit('delta', t); },
+        attachments: wire,
+        onDelta: function(t) { flushThink(); seg += t; emit('delta', t); },
+        onThinking: function(t) {
+          if(!think) { think = {text: '', startedAt: Date.now()}; }
+          think.text += t;
+          emit('thinking', t);
+        },
         onTool: function(ev) {
           if(ev.phase !== 'end') {
+            flushThink();
             flushSeg();
             const input = ev.input || {};
             return emit('tool', record({role: 'tool', tool: ev.tool, path: input.path || null, input: clipInput(input), ok: null, error: null}));
@@ -708,6 +743,7 @@ export function createConversation(rt, opt) {
         onNudge: function(texts) { emit('nudge-taken', texts); },
         onProgress: onProgress
       }).then(function(j) {
+        flushThink();
         busy = false; turn = null; seg = '';
         // 只有 tool、沒有文字的一輪不留空的 assistant
         if(j.reply) { record({role: 'assistant', text: j.reply}); }
@@ -716,6 +752,7 @@ export function createConversation(rt, opt) {
         return j;
       }, function(e) {
         busy = false; turn = null;
+        flushThink();
         flushSeg();
         record({role: 'error', message: String((e && e.message) || e), id: (e && e.id) || null, payload: (e && e.payload) || null});
         emit('error', e);

@@ -87,6 +87,17 @@
     .rc-msg.tool-group.run .gs { display: none; }
     .rc-msg.tool-group .rc-msg.tool { margin: 4px 0 0; padding: 2px 0; max-width: none; }
     @keyframes rc-blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+    /* ui.thinking: 'collapsed' 時模型的推理折疊成一則, 點開看全文 */
+    .rc-msg.thinking { white-space: normal; padding: 2px 6px; background: transparent; color: var(--wagent-muted, #888); font-size: 12.5px; }
+    .rc-msg.thinking summary { cursor: pointer; list-style: none; }
+    .rc-msg.thinking summary::-webkit-details-marker { display: none; }
+    .rc-msg.thinking summary::before { content: "▸ "; opacity: .6; }
+    .rc-msg.thinking details[open] summary::before { content: "▾ "; }
+    .rc-msg.thinking .tb { margin: 4px 0 0 1em; padding-left: 8px; border-left: 2px solid var(--wagent-border, #e6e6e6); white-space: pre-wrap; max-height: 320px; overflow: auto; }
+    /* 使用者附件: 圖是縮圖, 音訊是播放器 */
+    .rc-msg .rc-att { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .rc-msg .rc-att img { max-width: 120px; max-height: 120px; border-radius: 4px; object-fit: cover; }
+    .rc-msg .rc-att audio { max-width: 220px; height: 32px; }
     .rc-msg.error { background: var(--wagent-bg-error, #fdecea); color: var(--wagent-error, #b3261e); }
     /* markdown 轉譯的訊息 ( base.render ): html 已經有段落, 不再保留換行 */
     .rc-msg.md { white-space: normal; }
@@ -140,6 +151,8 @@
       toolsRunning: '呼叫工具中',
       toolsDone: '用了 {n} 個工具',
       toolsFailed: '用了 {n} 個工具，{f} 個失敗',
+      thought: '思考了 {s} 秒',
+      thoughtDone: '思考過程',
       phaseWaiting: '等待回應',
       phaseThinking: '思考中',
       phaseText: '回覆中',
@@ -193,6 +206,8 @@
         toolsRunning: 'Using tools',
         toolsDone: 'Used {n} tools',
         toolsFailed: 'Used {n} tools, {f} failed',
+        thought: 'Thought for {s}s',
+        thoughtDone: 'Thinking',
         phaseWaiting: 'waiting for response',
         phaseThinking: 'thinking',
         phaseText: 'replying',
@@ -258,6 +273,7 @@
         var statusEl = root.querySelector('.rc-chat-status');
         var queued = [];   // 已經收下、還沒送進 agent 的發話 (畫面上的節點)
         // data.ui.toolGroup ( 預設關 ): 連續的 tool 收成一則可展開的「呼叫工具中 ··· / 用了 n 個工具」
+        // data.ui.thinking ( 預設 false ): 'collapsed' 時把模型的推理折疊成一則 ( 思考中… / 思考了 n 秒 ), 點開看全文
         // data.ui: 介面上要不要顯示這幾個控制項 ( 預設全開 )。只管顯示, 不改行為 ——
         // 例如 autoFix: false 只是不給開關, 自動修正照 data.autoFix 的值。整個 header 都空了就連它一起藏
         var cfg = opt.data || {};
@@ -340,6 +356,46 @@
           log.appendChild(d);
           stick();
           return d;
+        }
+        // 使用者的一則, 附件 ( 送出時的原樣, 或紀錄裡的 {kind, mediaType, preview | data} ) 畫在文字下面
+        function userMsg(cls, text, files) {
+          var d = addMsg(cls, text);
+          var list = (Array.isArray(files) ? files : []).map(function(a) {
+            if(typeof a === 'string') { return {src: a, audio: /^data:audio\//.test(a)}; }
+            if(!a || typeof a !== 'object') { return null; }
+            var src = a.preview || (/^data:/.test(a.data || '') ? a.data : (a.data ? 'data:' + a.mediaType + ';base64,' + a.data : ''));
+            var audio = a.kind === 'audio' || /^audio\//.test(a.mediaType || '');
+            // 音訊只有縮圖 ( preview ) 時畫縮圖
+            return src ? {src: src, audio: audio && !a.preview} : null;
+          }).filter(Boolean);
+          if(!list.length) { return d; }
+          var box = document.createElement('div');
+          box.className = 'rc-att';
+          list.forEach(function(x) {
+            var el = document.createElement(x.audio ? 'audio' : 'img');
+            if(x.audio) { el.controls = true; } else { el.alt = ''; }
+            el.src = x.src;
+            box.appendChild(el);
+          });
+          d.appendChild(box);
+          stick();
+          return d;
+        }
+        // ui.thinking: 推理折疊成一則。live 時標題是「思考中…」, 結束換成「思考了 n 秒」
+        function thinkMsg(text, label) {
+          var el = document.createElement('div');
+          el.className = 'rc-msg thinking';
+          var d = document.createElement('details');
+          el.sum = document.createElement('summary');
+          el.sum.textContent = label;
+          el.body = document.createElement('div');
+          el.body.className = 'tb';
+          el.body.textContent = text || '';
+          d.appendChild(el.sum); d.appendChild(el.body);
+          el.appendChild(d);
+          log.appendChild(el);
+          stick();
+          return el;
         }
 
         // busy 期間 status 列固定顯示在最下方: 初始「思考中…」, 有動靜後改「執行中…」,
@@ -458,6 +514,19 @@
           pending = false;
           if(live) { base.render(live, live.src); stick(); }
         }
+        var thinkEl = null;   // 進行中的推理 ( ui.thinking )
+        if(ui.thinking) {
+          base.on('thinking', function(text) {
+            if(!thinkEl) { endGroup(); live = null; thinkEl = thinkMsg('', t('thinking')); }
+            thinkEl.body.textContent += text;
+            working();
+          });
+          base.on('thinking-end', function(e) {
+            if(!thinkEl) { return; }
+            thinkEl.sum.textContent = t('thought', {s: Math.max(1, Math.round((e.ms || 0) / 1000))});
+            thinkEl = null;
+          });
+        }
         base.on('delta', function(t) {
           if(!live) { endGroup(); live = addMsg('assistant md', ''); live.src = ''; }
           live.src += t;
@@ -484,11 +553,13 @@
         base.on('restore', function(list) {
           log.innerHTML = '';
           live = null;
+          thinkEl = null;
           grp = null;
           unpin();
           list.forEach(function(e) {
             if(e.role !== 'tool') { endGroup(); }
-            if(e.role === 'user') { addMsg('user', e.text || ''); }
+            if(e.role === 'user') { userMsg('user', e.text || '', e.attachments); }
+            else if(e.role === 'thinking') { if(ui.thinking && e.text) { thinkMsg(e.text, t('thoughtDone')); } }
             else if(e.role === 'assistant' && e.text) { base.render(addMsg('assistant md', ''), e.text || '', {final: true}); }
             // 還原的紀錄沒有執行中的: ok 還是 null ( 中途斷掉 ) 就當沒完成, 不轉圈
             else if(e.role === 'tool') { toolMsg(Object.assign({}, e, {ok: e.ok === null && !e.error ? true : e.ok})); }
@@ -574,7 +645,9 @@
           stick();   // 狀態列收掉、「執行中」拿掉, 版面變了
         });
         base.on('queued', function(text) {
-          var el = addMsg('user queued', text);
+          // 附件在剛進紀錄的那一筆上 ( 事件只帶文字, 維持舊的形狀 )
+          var last = base.transcript().slice(-1)[0];
+          var el = userMsg('user queued', text, last && last.role === 'user' && last.queued ? last.attachments : null);
           el.title = t('queuedTitle');
           queued.push(el);
           pinTo(el);
@@ -609,7 +682,7 @@
         // 發話: 畫出使用者的那則再交給 base. 執行中的話 base.send 會轉成排隊, 並發 'queued' —
         // 那則訊息由該 handler 畫, 這裡不能先畫, 否則同一句會出現兩次。auto ( 程式代發, 例如自動修正 ) 不畫
         function say(text, o) {
-          if(!(o && o.auto) && !base.busy()) { endGroup(); pinTo(addMsg('user', text)); }
+          if(!(o && o.auto) && !base.busy()) { endGroup(); pinTo(userMsg('user', text, o && o.attachments)); }
           return base.send(text, o);
         }
         function send() {

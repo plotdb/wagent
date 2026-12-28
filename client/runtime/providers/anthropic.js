@@ -1,7 +1,10 @@
 import {readSSE, checkResponse} from '../sse.js';
-import {userContent, countImages, compactHistory, MAX_IMAGES, wrapNudge, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
+import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
 import {ID, make as lderr} from '../lderr.js';
 import {createProgress} from '../progress.js';
+import {attachmentParts} from '../media.js';
+
+const mediaParts = function(list) { return attachmentParts(list, 'anthropic'); };
 
 // tool 結果可以是字串, 或 {text, image: {mediaType, data}} — anthropic 的 tool_result
 // content 支援 block 陣列, 圖可以直接放進去
@@ -66,6 +69,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     let stopReason = null;
     let usageIn = null;  // message_start 的 usage ( input / 快取 )
     let usageOut = null; // message_delta 的 output_tokens ( 累計值, 取最後一個 )
+    let deltaUsage = null; // message_delta 的 usage 原樣 ( 給 raw )
     return readSSE(r, function(ev) {
       const d = JSON.parse(ev.data);
       if(d.type === 'message_start') {
@@ -87,6 +91,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         } else if(d.delta.type === 'thinking_delta') {
           b.thinking = (b.thinking || '') + d.delta.thinking;
           prog.out(d.delta.thinking, 'thinking');
+          if(cb.onThinking && d.delta.thinking) { cb.onThinking(d.delta.thinking); }
         } else if(d.delta.type === 'signature_delta') {
           b.signature = (b.signature || '') + d.delta.signature;
         } else if(d.delta.type === 'input_json_delta') {
@@ -104,6 +109,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       } else if(d.type === 'message_delta') {
         if(d.delta && d.delta.stop_reason) { stopReason = d.delta.stop_reason; }
         if(d.usage && d.usage.output_tokens != null) { usageOut = d.usage.output_tokens; }
+        if(d.usage) { deltaUsage = d.usage; }
       } else if(d.type === 'error') {
         // proxy 中途中止 (額度用完) 時會注入一則帶 lderror duck type 的 error
         // —— 靠 id 分辨「這是 wagent 說的」, 不比對訊息字串。不注入的話這裡
@@ -114,7 +120,9 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         throw e;
       }
     }).then(function() {
-      prog.done(normUsage(usageIn, usageOut), stopReason);
+      // raw: message_start 的 usage 再疊上 message_delta 的 ( 後者是最終的累計值 )
+      const u = (usageIn || deltaUsage) ? Object.assign({}, usageIn || {}, deltaUsage || {}) : null;
+      prog.done(normUsage(usageIn, usageOut), stopReason, {usage: u, timings: null});
       return {content: content.filter(Boolean), stop_reason: stopReason, bad: bad};
     });
   }
@@ -135,7 +143,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     const thinking = thinkingFor(params.model);
     if(thinking) { params.thinking = thinking; }
     // 要逐段輸出或進度回報就走 streaming ( 進度要靠 delta 才看得到 )
-    if(cb && (cb.onDelta || cb.onProgress)) { params.stream = true; }
+    if(cb && (cb.onDelta || cb.onProgress || cb.onThinking)) { params.stream = true; }
     const body = JSON.stringify(params);
     const prog = createProgress({
       emit: cb && cb.onProgress, provider: 'anthropic', model: params.model, step: step, request: body
@@ -151,7 +159,13 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       .then(checkResponse)
       .then(function(r) {
         if(!params.stream) {
-          return r.json().then(function(j) { prog.done(normUsage(j.usage), j.stop_reason); return j; });
+          return r.json().then(function(j) {
+            if(cb && cb.onThinking) {
+              (j.content || []).forEach(function(b) { if(b.type === 'thinking' && b.thinking) { cb.onThinking(b.thinking); } });
+            }
+            prog.done(normUsage(j.usage), j.stop_reason, {usage: j.usage || null, timings: null});
+            return j;
+          });
         }
         return streamMessage(r, cb, prog);
       })
@@ -162,7 +176,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
   function send(text, cb) {
     const startLen = history.length;
     // 本輪的狀況描述接在後面; 舊的不動 (「以最新一份為準」寫在文字裡, 見 wrapContext)
-    history.push({role: 'user', content: userContent(text, cb && cb.context, lang)});
+    // cb.attachments: 使用者附的圖 / 音訊 ( 見 media.js; 音訊 anthropic 不收, 換成文字佔位 )
+    history.push({role: 'user', content: userContent(text, cb && cb.context, lang, mediaParts(cb && cb.attachments))});
     const events = [];
 
     function runBlocks(blocks, bad, i, results) {
@@ -237,7 +252,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
             // 使用者執行中插的話: 只能接在 tool_result 之後 — 這則 user message
             // 已經含齊本輪所有 tool_result, 配對是完整的, 補一段 text 安全。
             const extra = cb && cb.nudge ? cb.nudge() : null;
-            if(extra && extra.length) { results.push({type: 'text', text: wrapNudge(extra, lang)}); }
+            if(extra && extra.length) { nudgeParts(extra, lang, mediaParts).forEach(function(p) { results.push(p); }); }
             // soft limit 只提醒一次 —— 每輪都附一遍是在燒 token 叫模型省 token
             if(steps >= softMax && !warned) {
               warned = true;

@@ -28,6 +28,9 @@
 //                 ( anthropic 的 input_tokens 不含快取, 所以要加回去才是「送出量」 )
 //   usage         done 時附上 {input, output, cacheRead, cacheWrite} ( API 有回的才有值 )
 //   stopReason    done 時附上 ( anthropic stop_reason / openai finish_reason )
+//   raw           done 時 ( error 時有拿到才有 ) 附上 API 原樣的 {usage, timings}, 不正規化:
+//                 usage 是 API 的 usage 物件; timings 是 llama.cpp 之類在 chunk 上帶的 timings
+//                 ( 本機 proxy 也可以把 load / prefill 時間塞在這裡 )。沒有的欄位是 null
 //   error         phase 為 error 時的訊息
 //   startedAt     本次呼叫開始的時間 ( ms, Date.now )
 //   at            這份快照的時間 ( ms )
@@ -60,6 +63,12 @@ export function estimateRequest(body) {
 // 找到或超過範圍就不再找 —— 不要每個 delta 都重掃整段參數。
 const TARGET_SCAN = 600;
 const TARGET = /"(path|file|file_path|filename|filepath|target)"\s*:\s*"((?:[^"\\]|\\.){1,300})"/;
+
+// {usage, timings} 兩個都沒有就是 null
+function rawOf(raw) {
+  if(!raw || (raw.usage == null && raw.timings == null)) { return null; }
+  return {usage: raw.usage == null ? null : raw.usage, timings: raw.timings == null ? null : raw.timings};
+}
 
 const NOOP = {
   begin: function() {}, phase: function() {}, out: function() {},
@@ -149,8 +158,9 @@ export function createProgress(o) {
       st.inEstimated = false;
       emit();
     },
-    // 本次呼叫結束。usage: {input, output, cacheRead, cacheWrite}, 缺的就是 API 沒回
-    done: function(usage, stopReason) {
+    // 本次呼叫結束。usage: {input, output, cacheRead, cacheWrite}, 缺的就是 API 沒回;
+    // raw: API 原樣的 {usage, timings}
+    done: function(usage, stopReason, raw) {
       if(ended) { return; }
       if(usage && (usage.input != null || usage.cacheRead != null || usage.cacheWrite != null)) {
         const d = {input: usage.input || 0, cacheRead: usage.cacheRead || 0, cacheWrite: usage.cacheWrite || 0};
@@ -164,14 +174,17 @@ export function createProgress(o) {
       if(usage && usage.output != null) { st.outTokens = usage.output; }
       st.usage = usage || null;
       st.stopReason = stopReason || null;
+      st.raw = rawOf(raw);
       emit();
     },
-    fail: function(e) {
+    fail: function(e, raw) {
       if(ended) { return; }
       ended = true;
       st.phase = 'error';
       delete st.tool; delete st.target;
       st.error = String((e && e.message) || e);
+      const r = rawOf(raw);
+      if(r) { st.raw = r; }
       emit();
     }
   };
