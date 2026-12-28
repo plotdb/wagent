@@ -1,6 +1,6 @@
 # Change Logs
 
-## (unreleased)
+## v0.14.0
 
  - features:
    - 中止進行中的一輪: `conv.abort()` / chat block 的 `abort()` / `rt.transport.abort()` ( worker `chat-abort` )。
