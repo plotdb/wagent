@@ -1,5 +1,13 @@
 # Change Logs
 
+## v0.14.0
+
+ - features:
+   - 中止進行中的一輪: `conv.abort()` / chat block 的 `abort()` / `rt.transport.abort()` ( worker `chat-abort` )。
+     進行中的 fetch 取消 ( provider 的 `cb.signal` ), 還沒跑的 tool 不跑 ( 回「已中止」的結果, 配對完整 ), 以 lderror 1047 收尾 ——
+     retainable, 做完的步驟留著並補中斷說明。沒送進去的插話丟掉 ( `dropped`, transcript 標 `dropped: true` )。
+     conversation 發 `aborted` 而不是 `error`, 紀錄 `{role: 'info', key: 'aborted'}`。chat block 執行中顯示「停止」鍵 ( `ui.stop`, 預設開 )
+
 ## v0.13.0
 
  - features:

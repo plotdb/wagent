@@ -8,7 +8,8 @@
       compacted: '對話太長, 已把較早的部分壓縮成摘要 ( 畫面上的紀錄不受影響 )',
       fixRequest: '前端渲染 block「{name}」時發生錯誤:\n{message}\n請 read_file 檢查並修正這個 block。',
       fixGaveUp: '渲染持續失敗且錯誤一直在變, 已停止提議 —— 請重新整理或自己看一下。',
-      fixTrying: '渲染錯誤,嘗試自動修正 ({n}/{max})'
+      fixTrying: '渲染錯誤,嘗試自動修正 ({n}/{max})',
+      aborted: '已停止'
     };
     var I18N = {
       en: {
@@ -17,7 +18,8 @@
         compacted: 'The conversation got long, so the earlier part was compacted into a summary ( the log on screen is unaffected )',
         fixRequest: 'An error occurred while rendering block "{name}" in the frontend:\n{message}\nPlease read_file to inspect and fix this block.',
         fixGaveUp: 'Rendering keeps failing and the error keeps changing, so no more fix offers — please reload or take a look yourself.',
-        fixTrying: 'Render error, trying to fix it automatically ({n}/{max})'
+        fixTrying: 'Render error, trying to fix it automatically ({n}/{max})',
+        aborted: 'Stopped'
       },
       zh: ZH,
       'zh-TW': ZH
@@ -228,7 +230,7 @@
         //   tool       {tool, path, input, ok, error}  呼叫了哪個 tool. input: 參數 ( 長字串截斷 ); ok: null 執行中 /
         //                                      true / false; error: 失敗訊息 ( 舊紀錄可能只有 error: true )
         //   error      {message, id, payload}  這一輪失敗
-        //   info       {text}                  系統訊息 ( 例如對話壓縮了 )
+        //   info       {text}                  系統訊息 ( 例如對話壓縮了; 被 abort() 中止時 key: 'aborted' )
         // host 存起來 ( itf.transcript() ), 下次打開時 itf.restore(list) 還原, 畫面收到 restore 事件重畫
         function record(e) { e.at = Date.now(); self.log.push(e); return e; }
         // 紀錄裡的 tool 參數: 太長的字串截斷 ( 同 runtime/history.js 的 clipInput )
@@ -450,12 +452,31 @@
                   self.turn = null;
                   flushThink();
                   flushSeg();
+                  // abort() 中止的: 發 'aborted' ( {dropped}: 還沒送進去就丟掉的插話 ), 不算錯誤
+                  if(e && e.name === 'lderror' && +e.id === 1047) {
+                    var dropped = e.dropped || [];
+                    var n = dropped.length;
+                    for(var i = self.log.length - 1; i >= 0 && n > 0; i--) {
+                      var q = self.log[i];
+                      if(q.role === 'user' && q.queued && !q.dropped) { q.dropped = true; n--; }
+                    }
+                    record({role: 'info', text: t('aborted'), key: 'aborted'});
+                    emit('busy', false);
+                    emit('aborted', {dropped: dropped});
+                    throw e;
+                  }
                   record({role: 'error', message: String((e && e.message) || e),
                     id: (e && e.id) || null, payload: (e && e.payload) || null});
                   emit('busy', false);
                   emit('error', e);
                   throw e;
                 });
+          },
+          // 中止進行中的那一輪 ( 沒在跑就回 false ); 見 runtime/client.js 的 transport.abort
+          abort: function() {
+            if(!self.busy || !self.transport || !self.transport.abort) { return false; }
+            self.transport.abort();
+            return true;
           },
           reset: function() {
             if(self.transport) { self.transport.reset(self.blockName || self.session); }

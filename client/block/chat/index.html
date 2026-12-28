@@ -21,6 +21,7 @@
   <div class="rc-chat-input">
     <textarea t="" t-placeholder="placeholder"></textarea>
     <button t="send"></button>
+    <button class="rc-chat-stop" type="button" t="stop" hidden></button>
   </div>
   <style>
     /* :scope 會被 csscope 換成 scope root 本身的 selector */
@@ -116,6 +117,8 @@
     .rc-msg.md .wagent-widget.pending { min-height: 24px; border-radius: 6px; background: rgba(0,0,0,.05); }
     /* 排隊中的發話: 已經收下但還沒送進 agent, 用虛線邊框跟已送出的區分 */
     .rc-msg.user.queued { background: transparent; color: var(--wagent-accent, #2b6cb0); border: 1px dashed #9dbde0; }
+    /* 中止時還沒送進去、被丟掉的排隊發話 */
+    .rc-msg.user.dropped { background: transparent; color: var(--wagent-muted, #888); border: 1px dashed var(--wagent-border, #ccc); text-decoration: line-through; }
     .rc-msg.offer { background: var(--wagent-bg-error, #fdecea); color: var(--wagent-error, #b3261e); }
     .rc-msg.offer button { margin-top: 6px; display: block; padding: 4px 12px; border: 0; border-radius: 5px; background: var(--wagent-error, #b3261e); color: #fff; cursor: pointer; font-size: 12px; }
     .rc-msg.offer button:disabled { background: #d8a5a0; cursor: default; }
@@ -127,6 +130,8 @@
     .rc-chat-input textarea { flex: 1; resize: none; height: 60px; padding: 8px; border: 1px solid var(--wagent-input-border, #ccc); border-radius: var(--wagent-radius, 6px); font-size: var(--wagent-font-size, 13.5px); font-family: inherit; }
     .rc-chat-input button { padding: 0 18px; border: 0; border-radius: var(--wagent-radius, 6px); background: var(--wagent-accent, #2b6cb0); color: var(--wagent-accent-text, #fff); cursor: pointer; font-size: var(--wagent-font-size, 14px); }
     .rc-chat-input button:disabled { background: var(--wagent-accent-disabled, #aaa); }
+    .rc-chat-input button.rc-chat-stop { background: var(--wagent-bg-stop, transparent); color: var(--wagent-error, #b3261e); border: 1px solid currentColor; }
+    .rc-chat-input button.rc-chat-stop[hidden] { display: none; }
   </style>
   <!-- chat 預設視覺層: extend chat-base, 以 parent interface 為基礎做 UI。
        用戶可仿此檔 extend chat-base 做自己的視覺。 -->
@@ -151,6 +156,9 @@
       toolsRunning: '呼叫工具中',
       toolsDone: '用了 {n} 個工具',
       toolsFailed: '用了 {n} 個工具，{f} 個失敗',
+      stop: '停止',
+      stopTitle: '停止這一輪 ( 正在跑的工具跑完才停, 做完的步驟會留著 )',
+      stopped: '已停止',
       thought: '思考了 {s} 秒',
       thoughtDone: '思考過程',
       phaseWaiting: '等待回應',
@@ -206,6 +214,9 @@
         toolsRunning: 'Using tools',
         toolsDone: 'Used {n} tools',
         toolsFailed: 'Used {n} tools, {f} failed',
+        stop: 'Stop',
+        stopTitle: 'Stop this turn ( a running tool finishes first; finished steps are kept )',
+        stopped: 'Stopped',
         thought: 'Thought for {s}s',
         thoughtDone: 'Thinking',
         phaseWaiting: 'waiting for response',
@@ -265,6 +276,7 @@
         var log = root.querySelector('.rc-chat-log');
         var input = root.querySelector('textarea');
         var btn = root.querySelector('.rc-chat-input button');
+        var stopBtn = root.querySelector('.rc-chat-stop');
         var title = root.querySelector('.rc-chat-title');
         var providerEl = root.querySelector('.rc-chat-provider');
         var autoFixEl = root.querySelector('.rc-chat-autofix input');
@@ -274,10 +286,11 @@
         var queued = [];   // 已經收下、還沒送進 agent 的發話 (畫面上的節點)
         // data.ui.toolGroup ( 預設關 ): 連續的 tool 收成一則可展開的「呼叫工具中 ··· / 用了 n 個工具」
         // data.ui.thinking ( 預設 false ): 'collapsed' 時把模型的推理折疊成一則 ( 思考中… / 思考了 n 秒 ), 點開看全文
+        // data.ui.stop ( 預設開 ): 執行中顯示「停止」鍵 ( base.abort() )
         // data.ui: 介面上要不要顯示這幾個控制項 ( 預設全開 )。只管顯示, 不改行為 ——
         // 例如 autoFix: false 只是不給開關, 自動修正照 data.autoFix 的值。整個 header 都空了就連它一起藏
         var cfg = opt.data || {};
-        var ui = Object.assign({title: true, autoFix: true, model: true, provider: true, history: true, newChat: true}, cfg.ui || {});
+        var ui = Object.assign({title: true, autoFix: true, model: true, provider: true, history: true, newChat: true, stop: true}, cfg.ui || {});
         // data.className: 加在根元素上的 class, 給 host 寫自己的樣式用 ( 不必依賴內部的 rc-* 名稱 )
         if(cfg.className) { String(cfg.className).split(/\s+/).filter(Boolean).forEach(function(c) { root.classList.add(c); }); }
         title.hidden = !ui.title;
@@ -558,7 +571,7 @@
           unpin();
           list.forEach(function(e) {
             if(e.role !== 'tool') { endGroup(); }
-            if(e.role === 'user') { userMsg('user', e.text || '', e.attachments); }
+            if(e.role === 'user') { userMsg(e.dropped ? 'user dropped' : 'user', e.text || '', e.attachments); }
             else if(e.role === 'thinking') { if(ui.thinking && e.text) { thinkMsg(e.text, t('thoughtDone')); } }
             else if(e.role === 'assistant' && e.text) { base.render(addMsg('assistant md', ''), e.text || '', {final: true}); }
             // 還原的紀錄沒有執行中的: ok 還是 null ( 中途斷掉 ) 就當沒完成, 不轉圈
@@ -574,6 +587,8 @@
         base.on('block', function(name) { title.textContent = name; });
         // 執行中也能發話 (會排隊), 所以按鈕不 disable, 只換字提示會進 queue
         base.on('busy', function(b) {
+          stopBtn.hidden = !(b && ui.stop && base.abort);
+          stopBtn.disabled = false;
           btn.textContent = b ? t('sendQueued') : t('send');
           btn.removeAttribute('t');   // 換過字就是畫面自己管, 不讓 block i18n 換回「送出」
           if(b) { thinking = addMsg('event', t('thinking')); }
@@ -692,6 +707,20 @@
           say(text).catch(function() {});  // 錯誤已由 error handler 顯示
         }
         btn.onclick = send;
+        staticText(stopBtn, 'stop');
+        stopBtn.title = t('stopTitle');
+        stopBtn.onclick = function() { if(base.abort && base.abort()) { stopBtn.disabled = true; } };
+        // 中止了: 收掉進行中的顯示, 沒送進去的排隊發話標成丟掉
+        base.on('aborted', function(o) {
+          live = null;
+          endGroup();
+          var n = ((o && o.dropped) || []).length;
+          queued.splice(Math.max(0, queued.length - n)).forEach(function(el) {
+            el.classList.remove('queued');
+            el.classList.add('dropped');
+          });
+          addMsg('event', t('stopped'));
+        });
         input.addEventListener('keydown', function(e) {
           // 輸入法選字中的 Enter 是確定選字, 不是送出 ( keyCode 229: 舊版 Safari 沒有 isComposing )
           if(e.isComposing || e.keyCode === 229) { return; }
