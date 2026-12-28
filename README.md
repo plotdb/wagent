@@ -364,8 +364,8 @@ default true ), `lang` / `strings`. Its interface: `refresh()`,
 `on('open' | 'new' | 'action' | 'error', fn)`.
 
 Without the chat block, `createConversation(rt, {session, store, ...})` is the same
-conversation layer: `send(text, {attachments})`, events ( `user`, `delta`, `thinking`, `thinking-end`,
-`tool`, `reply`, `error`, `busy`, `progress`, `queued`, `restore` ), `on` / `off`, `transcript()`, and with a store the history methods on it.
+conversation layer: `send(text, {attachments})`, `abort()`, events ( `user`, `delta`, `thinking`, `thinking-end`,
+`tool`, `reply`, `error`, `aborted`, `busy`, `progress`, `queued`, `restore` ), `on` / `off`, `transcript()`, and with a store the history methods on it.
 A turn that only ran tools and wrote no text leaves no empty assistant entry.
 Redraw from the list on `restore`. `/history/` in this repo is a sample page.
 
@@ -558,6 +558,24 @@ chat base: `thinking` ( each delta ) and `thinking-end` ( the transcript entry p
 entry per stretch, in order with the text and tool entries. It is never sent back to the
 model ( openai-compatible servers reject `reasoning_content` in requests ); anthropic thinking
 blocks stay in the model history as before.
+
+## Stopping a turn
+
+    conv.abort()            // createConversation; the chat block's interface has abort() too
+    rt.transport.abort()    // or straight on the transport
+
+stops the running turn: the model call in flight is cancelled ( its `fetch` aborted ), tools
+not started yet don't run - each gets an "aborted" result so the tool calls stay paired - and
+the turn ends with lderror `1047`. That error is retryable, so the finished steps stay in the
+conversation followed by a short interruption note, and "continue" picks up from there. A tool
+already running ( a host tool, a shell command ) finishes first. Queued messages that weren't
+taken yet are dropped: they come back as `dropped` ( their texts ), and the transcript marks
+those user entries `dropped: true`.
+
+`abort()` returns `false` when nothing is running. The `send` promise rejects with the 1047
+error; the conversation emits `aborted` ( `{dropped}` ), not `error`, and records
+`{role: 'info', key: 'aborted'}`. The chat block shows a Stop button while busy ( `ui.stop`,
+on by default; strings `stop`, `stopTitle`, `stopped` ).
 
 ## Progress events
 

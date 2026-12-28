@@ -605,6 +605,8 @@ export function createHistory(rt, opt) {
 // conv.send(text, {auto, attachments}) -> Promise<{reply, ...}>; 跑著的時候自動變成排隊 ( nudge ), 回 {queued: true}
 //   attachments: 使用者附的圖 / 音訊, 每個是 dataURL 或 {kind?, mediaType, data, name?, preview?} ( 見 media.js );
 //                preview 是給人看的縮圖, 只進紀錄, 不送給模型
+// conv.abort() -> bool  中止進行中的那一輪 ( 沒在跑就回 false ): send 的 promise 以 lderror 1047 reject,
+//                       發 'aborted' 而不是 'error'; 做完的步驟留在對話裡, 「繼續」接得上
 // conv.busy() / conv.transcript() / conv.restore(list) / conv.session()
 // conv.on(ev, fn) / conv.off(ev, fn?):
 //   'user'        (entry)   使用者的發話進了紀錄 ( 排隊的另有 'queued' )
@@ -613,7 +615,8 @@ export function createHistory(rt, opt) {
 //   'thinking-end' (entry)  這段推理結束了 ( 已進紀錄的那一筆, 另帶 ms: 經過時間, tokensEst: 估計 token 數 )
 //   'tool'        (entry)   tool 開始 ( entry.ok 為 null ) 與結束 ( ok: true / false, error: 訊息 ); 同一個 entry 物件
 //   'reply'       (text)    這一輪的最後回覆
-//   'error'       (Error)   這一輪失敗
+//   'error'       (Error)   這一輪失敗 ( 中止不算, 見 'aborted' )
+//   'aborted'     ({dropped})  這一輪被 abort() 中止了; dropped: 還沒送進去就丟掉的插話 ( 紀錄裡那幾筆標 dropped: true )
 //   'info'        (text)    系統訊息 ( 對話壓縮了 )
 //   'busy'        (bool)
 //   'progress'    (p)       每次 LLM 呼叫的進度 ( 欄位見 progress.js, 外加本輪累計 p.turn )
@@ -629,6 +632,7 @@ export function createHistory(rt, opt) {
 //   tool       {tool, path, input, ok, error}  input 已截斷 ( clipInput ); ok: null 執行中 / true / false;
 //                                             error: 失敗訊息 ( 舊紀錄可能只有 error: true )
 //   error      {message, id, payload}
+//   info       {text: 'aborted', key: 'aborted'}  被 abort() 中止
 //   info       {text, key}
 // 拿掉 on 掛上的 listener ( 不給 fn 就拿掉這個事件全部的 )
 function offH(handlers, ev, fn) {
@@ -683,6 +687,11 @@ export function createConversation(rt, opt) {
     off: function(ev, fn) { offH(handlers, ev, fn); return conv; },
     session: function() { return opt.session; },
     busy: function() { return busy; },
+    abort: function() {
+      if(!busy || !transport.abort) { return false; }
+      transport.abort();
+      return true;
+    },
     transcript: function() { return log.slice(); },
     restore: function(list) {
       log = Array.isArray(list) ? list.slice() : [];
@@ -754,6 +763,18 @@ export function createConversation(rt, opt) {
         busy = false; turn = null;
         flushThink();
         flushSeg();
+        if(e && e.name === 'lderror' && +e.id === 1047) {
+          const dropped = e.dropped || [];
+          // 沒送進去的插話: 從最後往前標掉那幾筆排隊的
+          let n = dropped.length;
+          for(let i = log.length - 1; i >= 0 && n > 0; i--) {
+            if(log[i].role === 'user' && log[i].queued && !log[i].dropped) { log[i].dropped = true; n--; }
+          }
+          record({role: 'info', text: 'aborted', key: 'aborted'});
+          emit('aborted', {dropped: dropped});
+          emit('busy', false);
+          throw e;
+        }
         record({role: 'error', message: String((e && e.message) || e), id: (e && e.id) || null, payload: (e && e.payload) || null});
         emit('error', e);
         emit('busy', false);

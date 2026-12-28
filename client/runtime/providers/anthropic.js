@@ -1,5 +1,5 @@
 import {readSSE, checkResponse} from '../sse.js';
-import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
+import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings, abortError, asAbort, ABORTED_TOOL} from '../turn-context.js';
 import {ID, make as lderr} from '../lderr.js';
 import {createProgress} from '../progress.js';
 import {attachmentParts} from '../media.js';
@@ -154,7 +154,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       // headers 是 getter: token 會過期, 每次呼叫都要拿當下的那一份
       headers: Object.assign({'Content-Type': 'application/json'},
         (typeof headers === 'function' ? headers() : headers) || {}),
-      body: body
+      body: body,
+      signal: (cb && cb.signal) || undefined
     })
       .then(checkResponse)
       .then(function(r) {
@@ -170,7 +171,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         return streamMessage(r, cb, prog);
       })
       // 失敗也要送一次, 前端才能結束這次呼叫的顯示 ( 例外照樣往上丟 )
-      .catch(function(e) { prog.fail(e); throw e; });
+      .catch(function(e) { e = asAbort(cb && cb.signal, e); prog.fail(e); throw e; });
   }
 
   function send(text, cb) {
@@ -184,6 +185,11 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       if(i >= blocks.length) { return Promise.resolve(results); }
       const b = blocks[i];
       if(b.type !== 'tool_use') { return runBlocks(blocks, bad, i + 1, results); }
+      // 中止了: 不跑, 但要回一則結果 ( tool_use 少了配對的 tool_result, provider 會拒絕 )
+      if(cb && cb.signal && cb.signal.aborted) {
+        results.push({type: 'tool_result', tool_use_id: b.id, is_error: true, content: ABORTED_TOOL});
+        return runBlocks(blocks, bad, i + 1, results);
+      }
       if(bad[b.id]) {
         // 參數是壞的, 不能拿去執行 —— 但也不能不回: tool_use 少了配對的
         // tool_result, provider 會拒絕整個請求。回一則錯誤讓模型自己重來。
@@ -216,6 +222,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     let truncated = 0;
 
     const step = function() {
+      if(cb && cb.signal && cb.signal.aborted) { return Promise.reject(abortError()); }
       // hard limit: 不再呼叫模型。events 照常回傳 — 使用者要看得到做過什麼。
       if(steps >= hardMax) { return Promise.resolve({reply: limitReply(hardMax, lang), events: events, limited: true}); }
       steps++;
@@ -251,7 +258,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
           return runBlocks(response.content, response.bad || {}, 0, []).then(function(results) {
             // 使用者執行中插的話: 只能接在 tool_result 之後 — 這則 user message
             // 已經含齊本輪所有 tool_result, 配對是完整的, 補一段 text 安全。
-            const extra = cb && cb.nudge ? cb.nudge() : null;
+            // 中止了就不收插話 ( 留在 queue, 由 worker 處理 )
+            const extra = cb && cb.nudge && !(cb.signal && cb.signal.aborted) ? cb.nudge() : null;
             if(extra && extra.length) { nudgeParts(extra, lang, mediaParts).forEach(function(p) { results.push(p); }); }
             // soft limit 只提醒一次 —— 每輪都附一遍是在燒 token 叫模型省 token
             if(steps >= softMax && !warned) {
