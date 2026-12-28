@@ -221,7 +221,9 @@
 
         // ── 畫面用的完整紀錄 ─────────────────────────────────────────────
         // 一則一筆, 依時間排: {role, at, ...}
-        //   user       {text, auto}            使用者的發話 ( auto: 自動修正之類由程式送出的 )
+        //   user       {text, auto, attachments?}  使用者的發話 ( auto: 自動修正之類由程式送出的 );
+        //                                      attachments: [{kind, mediaType, name?, preview | data}] ( 同 runtime/history.js )
+        //   thinking   {text}                  模型推理的文字, 一段一筆, 依實際順序
         //   assistant  {text}                  模型的文字 ( tool 呼叫前的段落各自一筆 )
         //   tool       {tool, path, input, ok, error}  呼叫了哪個 tool. input: 參數 ( 長字串截斷 ); ok: null 執行中 /
         //                                      true / false; error: 失敗訊息 ( 舊紀錄可能只有 error: true )
@@ -243,6 +245,26 @@
         function flushSeg() {
           if(self.seg) { record({role: 'assistant', text: self.seg}); }
           self.seg = '';
+        }
+        // 推理的一段結束 ( 遇到文字 / tool / 一輪結束 ): 進紀錄, 發 'thinking-end' ( 帶經過時間 ms )
+        function flushThink() {
+          var th = self.think;
+          self.think = null;
+          if(!th || !th.text) { return; }
+          var e = record({role: 'thinking', text: th.text});
+          emit('thinking-end', Object.assign({}, e, {ms: e.at - th.startedAt}));
+        }
+        // 使用者附件 ( 格式同 runtime/media.js ): 正規化成 {kind, mediaType, data, name?, preview?}, 認不得的丟掉
+        function normFiles(list) {
+          return (Array.isArray(list) ? list : []).map(function(a) {
+            var x = typeof a === 'string' ? {data: a} : (a && typeof a === 'object' ? Object.assign({}, a) : null);
+            if(!x || !x.data) { return null; }
+            var m = /^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/.exec(String(x.data));
+            if(m) { x.mediaType = x.mediaType || m[1]; x.data = m[2]; }
+            var mt = String(x.mediaType || '').toLowerCase();
+            x.kind = x.kind || (mt.indexOf('image/') === 0 ? 'image' : mt.indexOf('audio/') === 0 ? 'audio' : null);
+            return x.kind === 'image' || x.kind === 'audio' ? x : null;
+          }).filter(Boolean);
         }
 
         // ── progress 事件 ───────────────────────────────────────────────
@@ -311,6 +333,7 @@
           restore: function(list) {
             self.log = Array.isArray(list) ? list.slice() : [];
             self.seg = '';
+            self.think = null;
             emit('restore', self.log.slice());
           },
           // 正在跑嗎 — 畫面靠它決定發話會不會變成排隊
@@ -330,10 +353,25 @@
           },
           // 正在跑的時候發話不開新的一輪, 排進 queue 讓當下這一輪帶走。
           // 判斷放這裡而不是丟給 UI: 「現在是不是在跑」是對話層的事實。
+          // o.attachments: 使用者附的圖 / 音訊 ( dataURL 或 {kind?, mediaType, data, name?, preview?} );
+          //                preview 是給人看的縮圖, 只進紀錄, 不送給模型
           send: function(text, o) {
+            var files = normFiles(o && o.attachments);
+            var wire = files.map(function(a) { return {kind: a.kind, mediaType: a.mediaType, data: a.data, name: a.name}; });
+            function userEntry(e) {
+              if(files.length) {
+                e.attachments = files.map(function(a) {
+                  var x = {kind: a.kind, mediaType: a.mediaType};
+                  if(a.name) { x.name = a.name; }
+                  if(a.preview) { x.preview = a.preview; } else { x.data = a.data; }
+                  return x;
+                });
+              }
+              return e;
+            }
             if(self.busy) {
-              self.transport && self.transport.nudge(text);
-              record({role: 'user', text: text, queued: true});
+              self.transport && self.transport.nudge(text, wire);
+              record(userEntry({role: 'user', text: text, queued: true}));
               emit('queued', text);
               return Promise.resolve({queued: true});
             }
@@ -343,8 +381,9 @@
             }
             self.busy = true;
             self.turn = {startedAt: Date.now(), calls: 0, cur: null, outDone: 0, inDone: 0};
-            record({role: 'user', text: text, auto: !!(o && o.auto)});
+            record(userEntry({role: 'user', text: text, auto: !!(o && o.auto)}));
             self.seg = '';
+            self.think = null;
             emit('busy', true);
             // agent loop 在本機 worker; transport 由 runtime 注入 (createRuntime().transport)
             if(!self.transport) {
@@ -353,12 +392,20 @@
             return self.transport.send(text, {
                 block: self.blockName,
                 session: self.blockName || self.session,
-                onDelta: function(t) { self.seg += t; emit('delta', t); },
+                attachments: wire,
+                onDelta: function(t) { flushThink(); self.seg += t; emit('delta', t); },
+                // 推理的文字 ( 差量 ): 'thinking' 事件; 一段結束時發 'thinking-end'
+                onThinking: function(t) {
+                  if(!self.think) { self.think = {text: '', startedAt: Date.now()}; }
+                  self.think.text += t;
+                  emit('thinking', t);
+                },
                 // 'tool': start 用來顯示「正在做什麼」; end 只在失敗時再發一則 (顯示成 ✗)。
                 // 'tool-entry' (紀錄裡的那一筆): start 發一次 ( ok: null ), end 再發一次 ( ok / error 填好 ), 同一個物件 ——
                 // 要「一個 tool 一行、跑完換狀態」的視覺層聽這個
                 onTool: function(ev) {
                   if(ev.phase !== 'end') {
+                    flushThink();
                     flushSeg();
                     var ent = record({role: 'tool', tool: ev.tool, path: (ev.input && ev.input.path) || null,
                       input: clip(ev.input || {}), ok: null, error: null});
@@ -388,6 +435,7 @@
                 onProgress: onProgress
               })
                 .then(function(j) {
+                  flushThink();
                   self.busy = false;
                   self.turn = null;
                   self.seg = '';
@@ -400,6 +448,7 @@
                 .catch(function(e) {
                   self.busy = false;
                   self.turn = null;
+                  flushThink();
                   flushSeg();
                   record({role: 'error', message: String((e && e.message) || e),
                     id: (e && e.id) || null, payload: (e && e.payload) || null});

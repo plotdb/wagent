@@ -1,7 +1,8 @@
 import {readSSE, checkResponse} from '../sse.js';
-import {userContent, countImages, compactHistory, MAX_IMAGES, wrapNudge, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
+import {userContent, countImages, compactHistory, MAX_IMAGES, nudgeParts, wrapLimit, limitReply, wrapTruncated, retainable, interruptedNote, strings} from '../turn-context.js';
 import {ID, make as lderr} from '../lderr.js';
 import {createProgress} from '../progress.js';
+import {attachmentParts} from '../media.js';
 
 // browser 版 provider: 打後端 llm proxy (原生 wire format), 自行跑 tool loop。
 // 介面同後端 providers/*: createSession({system, tools, runTool}) -> {send(text, cb), reset()}
@@ -17,6 +18,10 @@ import {createProgress} from '../progress.js';
 //              沒列的走 chat completions。不給就用內建的 ( gpt-6.2-sol 走 responses )
 // responses 的推理 ( 加密的 reasoning item ) 要帶回去, 多步 tool 呼叫之間才接得上: 存在 assistant message 的
 // reasoning 欄位 {model, items}, 只送回給同一個 model; 走 chat completions 時拿掉 ( 它不認得 )
+//
+// 推理的**文字** ( chat completions 的 reasoning_content / reasoning, responses 的 reasoning summary / text )
+// 經 cb.onThinking(delta) 送出去給人看, 不進歷史 —— 相容 api 收到送回去的 reasoning_content 會 400
+const mediaParts = function(list) { return attachmentParts(list, 'openai'); };
 export function createSession({system, tools, runTool, api, model, headers, maxSteps, softSteps, maxImages, lang, history: seed, endpoints}) {
   const url = (api || '/api/agent') + '/llm/openai';
   // 沒給 endpoints ( 直接用 provider, 不經 worker ) 就用內建的那份, 同 api/proxy.js 的 via;
@@ -69,6 +74,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       if(typeof x.content === 'string') { out.push({role: x.role, content: x.content}); return; }
       out.push({role: x.role, content: (x.content || []).map(function(b) {
         if(b.type === 'image_url') { return {type: 'input_image', image_url: b.image_url && b.image_url.url}; }
+        if(b.type === 'input_audio') { return {type: 'input_text', text: '[audio attachment: not supported by this model]'}; }
         return {type: 'input_text', text: b.text || ''};
       })});
     });
@@ -144,7 +150,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       tools: toolDefs,
       messages: history.map(chatMessage)
     };
-    if(cb && (cb.onDelta || cb.onProgress)) { params.stream = true; }
+    if(cb && (cb.onDelta || cb.onProgress || cb.onThinking)) { params.stream = true; }
     const body = JSON.stringify(params);
     // 送出量: chat completions 的 usage 只在串流最後一個 chunk ( proxy 補了 include_usage ),
     // 所以整個呼叫期間 inTokens 都是估計值, done 時才換成實際值
@@ -152,6 +158,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       emit: cb && cb.onProgress, provider: 'openai', model: params.model, step: step, request: body
     });
     prog.begin();
+    // API 原樣的 usage / timings ( 給 progress 的 raw ); 失敗時也附上拿到的部分
+    const raw = {usage: null, timings: null};
     return fetch(url, {
       method: 'POST',
       // headers 是 getter: token 會過期, 每次呼叫都要拿當下的那一份
@@ -164,8 +172,15 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         if(!params.stream) {
           return r.json().then(function(j) {
             var c = j.choices[0];
-            prog.done(normUsage(j.usage), c.finish_reason);
-            return Object.assign({}, c.message, {finish_reason: c.finish_reason});
+            raw.usage = j.usage || null; raw.timings = j.timings || null;
+            // 推理文字不進歷史 ( 見檔頭 ); 非串流就一次交出去
+            const m = Object.assign({}, c.message, {finish_reason: c.finish_reason});
+            const think = m.reasoning_content || (typeof m.reasoning === 'string' ? m.reasoning : '');
+            delete m.reasoning_content;
+            if(typeof m.reasoning === 'string') { delete m.reasoning; }
+            if(think && cb && cb.onThinking) { cb.onThinking(think); }
+            prog.done(normUsage(j.usage), c.finish_reason, raw);
+            return m;
           });
         }
         const msg = {role: 'assistant', content: '', tool_calls: []};
@@ -182,14 +197,18 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
             if(x.name === 'lderror' && !isNaN(+x.id)) { e.id = +x.id; e.name = 'lderror'; }
             throw e;
           }
-          if(chunk.usage) { usage = chunk.usage; }
+          if(chunk.usage) { usage = raw.usage = chunk.usage; }
+          if(chunk.timings) { raw.timings = chunk.timings; }
           const c = (chunk.choices || [])[0] || {};
           if(c.finish_reason) { finish = c.finish_reason; }
           const d = c.delta || {};
           // 相容 api ( deepseek 之類 ) 會串 reasoning_content; openai 本身不串推理內容,
           // 那段期間只會停在 waiting
           const reasoning = d.reasoning_content || d.reasoning;
-          if(typeof reasoning === 'string' && reasoning) { prog.out(reasoning, 'thinking'); }
+          if(typeof reasoning === 'string' && reasoning) {
+            prog.out(reasoning, 'thinking');
+            if(cb.onThinking) { cb.onThinking(reasoning); }
+          }
           if(d.content) {
             msg.content += d.content;
             prog.out(d.content, 'text');
@@ -210,12 +229,12 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
         }).then(function() {
           if(!msg.tool_calls.length) { delete msg.tool_calls; }
           msg.finish_reason = finish;
-          prog.done(normUsage(usage), finish);
+          prog.done(normUsage(usage), finish, raw);
           return msg;
         });
       })
       // 失敗也要送一次, 前端才能結束這次呼叫的顯示 ( 例外照樣往上丟 )
-      .catch(function(e) { prog.fail(e); throw e; });
+      .catch(function(e) { prog.fail(e, raw); throw e; });
   }
 
   // ── /v1/responses ──────────────────────────────────────────────
@@ -233,7 +252,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
       store: false,
       include: ['reasoning.encrypted_content']
     };
-    if(cb && (cb.onDelta || cb.onProgress)) { params.stream = true; }
+    if(cb && (cb.onDelta || cb.onProgress || cb.onThinking)) { params.stream = true; }
     const body = JSON.stringify(params);
     const prog = createProgress({
       emit: cb && cb.onProgress, provider: 'openai', model: m, step: step, request: body
@@ -251,7 +270,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
           return r.json().then(function(j) {
             const msg = fromOutput(j.output || [], m);
             msg.finish_reason = finishOf(j, msg);
-            prog.done(respUsage(j.usage), msg.finish_reason);
+            prog.done(respUsage(j.usage), msg.finish_reason, {usage: j.usage, timings: j.timings});
             return msg;
           });
         }
@@ -287,6 +306,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
             if(cb.onDelta) { cb.onDelta(d.delta); }
           } else if(d.type === 'response.reasoning_summary_text.delta' || d.type === 'response.reasoning_text.delta') {
             prog.out(d.delta, 'thinking');
+            if(cb.onThinking && d.delta) { cb.onThinking(d.delta); }
           } else if(d.type === 'response.output_item.done' && d.item) {
             // 完整的那一份為準 ( 參數、加密的推理都在這裡才齊 )
             items[d.output_index] = d.item;
@@ -299,7 +319,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
           const msg = fromOutput(items.filter(Boolean), m);
           if(!msg.content && text) { msg.content = text; }
           msg.finish_reason = finishOf(final, msg);
-          prog.done(respUsage(final.usage), msg.finish_reason);
+          prog.done(respUsage(final.usage), msg.finish_reason, {usage: final.usage, timings: final.timings});
           return msg;
         });
       })
@@ -309,7 +329,8 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
   function send(text, cb) {
     const startLen = history.length;
     // 本輪的狀況描述接在後面; 舊的不動 (見 wrapContext)
-    history.push({role: 'user', content: userContent(text, cb && cb.context, lang)});
+    // cb.attachments: 使用者附的圖 / 音訊 ( 見 media.js )
+    history.push({role: 'user', content: userContent(text, cb && cb.context, lang, mediaParts(cb && cb.attachments))});
     const events = [];
 
     // tool 結果若帶圖: openai 的 tool message 只吃字串, 圖要另外補一則 user message
@@ -362,7 +383,7 @@ export function createSession({system, tools, runTool, api, model, headers, maxS
     function flushNudges() {
       const extra = cb && cb.nudge ? cb.nudge() : null;
       if(extra && extra.length) {
-        history.push({role: 'user', content: [{type: 'text', text: wrapNudge(extra, lang)}]});
+        history.push({role: 'user', content: nudgeParts(extra, lang, mediaParts)});
       }
     }
 

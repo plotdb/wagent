@@ -1,5 +1,19 @@
 # Change Logs
 
+## v0.13.0
+
+ - features:
+   - chat block: `ui.toolGroup` ( 預設關 ): 連續的 tool 收成一則可展開的訊息 —— 執行中「呼叫工具中 ··· 目前那一個」, 跑完「✓ 用了 n 個工具」( 有失敗標紅 ); 文字回覆、使用者發話、這一輪結束都會收尾
+   - 使用者訊息的附件: `send(text, {attachments})` ( createConversation / chat block / transport; 排隊的插話也收 ), 圖與音訊,
+     dataURL 或 `{kind?, mediaType, data, name?, preview?}` ( `runtime/media.js` )。openai `image_url` / `input_audio` ( wav / mp3 ),
+     anthropic `image`; 收不了的音訊換成文字佔位。transcript 的 user entry 帶 `attachments` ( 有 preview 只存 preview )。chat block 畫縮圖 / 播放器
+   - 推理文字: provider 的 `onThinking(delta)` ( openai 相容的 `reasoning_content` / `reasoning`、responses 的 reasoning summary、anthropic thinking ),
+     worker `chat-thinking`, conversation 與 chat base 的 `thinking` / `thinking-end` 事件, transcript `{role: 'thinking', text}` ( 依實際順序 )。
+     不送回模型。chat block `ui.thinking: 'collapsed'` ( 預設 false ) 折疊顯示
+   - progress: `done` ( 與拿得到時的 `error` ) 帶 `raw: {usage, timings}` —— API 原樣的 usage 與 llama.cpp 之類的 chunk timings, 不正規化
+ - fixes:
+   - openai 非串流: message 上的 `reasoning_content` / 字串的 `reasoning` 不再進歷史 ( 送回相容 api 會 400 )
+
 ## v0.12.0
 
  - features:
